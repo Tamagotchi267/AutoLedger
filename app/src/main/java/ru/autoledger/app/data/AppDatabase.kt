@@ -91,7 +91,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db",
         cars().forEach { car ->
             carArray.put(JSONObject().put("id", car.id).put("brand", car.brand).put("model", car.model).put("year", car.year).put("plate", car.plate).put("vin", car.vin).put("fuel", car.fuel).put("mileage", car.mileage).put("purchaseDate", car.purchaseDate).put("purchasePrice", car.purchasePrice))
             expenses(car.id).forEach { expense ->
-                expenseArray.put(JSONObject().put("id", expense.id).put("carId", expense.carId).put("type", expense.type).put("title", expense.title).put("amount", expense.amount).put("date", expense.date).put("mileage", expense.mileage).put("details", expense.details).put("liters", expense.liters).put("includeInCostPerKm", expense.includeInCostPerKm).put("fullTank", expense.fullTank))
+                expenseArray.put(JSONObject().put("id", expense.id).put("carId", expense.carId).put("type", expense.type).put("title", expense.title).put("amount", expense.amount).put("date", expense.date).put("mileage", expense.mileage).put("details", expense.details).put("liters", expense.liters).put("includeInCostPerKm", expense.includeInCostPerKm).put("fullTank", expense.fullTank).put("receiptPath", expense.receiptPath))
             }
         }
         val reminderArray = JSONArray()
@@ -152,7 +152,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db",
                     put("id", expense.getLong("id")); put("carId", expense.getLong("carId")); put("type", expense.getString("type"))
                     put("title", expense.getString("title")); put("amount", expense.getDouble("amount")); put("date", expense.getLong("date"))
                     put("mileage", expense.optInt("mileage", 0)); put("details", expense.optString("details", ""))
-                    put("liters", expense.optDouble("liters", 0.0)); put("includeInCostPerKm", if (expense.optBoolean("includeInCostPerKm", true)) 1 else 0); put("fullTank", if (expense.optBoolean("fullTank", false)) 1 else 0)
+                    put("liters", expense.optDouble("liters", 0.0)); put("includeInCostPerKm", if (expense.optBoolean("includeInCostPerKm", true)) 1 else 0); put("fullTank", if (expense.optBoolean("fullTank", false)) 1 else 0); put("receiptPath", expense.optString("receiptPath", ""))
                 }
                 db.insertOrThrow("expenses", null, values)
             }
