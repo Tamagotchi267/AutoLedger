@@ -655,35 +655,40 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
     var receiptMessage by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            receiptLoading = true
-            receiptMessage = "Распознаю чек…"
-            scope.launch {
-                val result = runCatching { withContext(Dispatchers.IO) { ReceiptOcr.scan(context, uri) } }
-                receiptLoading = false
-                result.onSuccess { (path, parsed) ->
-                    receiptPath = path
-                    parsed.dateMillis?.let { dateText = SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(it)) }
-                    parsed.amount?.let { amount = it.toString() }
-                    if (parsed.looksLikeFuel) {
-                        type = "Заправка"
-                        parsed.liters?.let { liters = it.toString() }
-                        parsed.station?.let { station = it }
-                    } else if (parsed.serviceDescription != null) {
-                        type = "ТО"
-                        title = parsed.serviceDescription
-                    }
-                    receiptMessage = buildString {
-                        append("Чек прикреплён. ")
-                        append(if (parsed.looksLikeFuel) "Похоже на заправку." else "Похоже на обслуживание или расход.")
-                        if (parsed.dateMillis == null) append(" Дату проверь вручную.")
-                        if (parsed.amount == null) append(" Сумму проверь вручную.")
-                        if (parsed.looksLikeFuel && parsed.liters == null) append(" Литры не найдены — введи вручную.")
-                    }
-                }.onFailure { receiptMessage = "Не удалось распознать чек: ${it.message ?: "ошибка"}" }
-            }
+    var cameraUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val processReceipt: (android.net.Uri) -> Unit = { uri ->
+        receiptLoading = true
+        receiptMessage = "Распознаю чек…"
+        scope.launch {
+            val result = runCatching { withContext(Dispatchers.IO) { ReceiptOcr.scan(context, uri) } }
+            receiptLoading = false
+            result.onSuccess { (path, parsed) ->
+                receiptPath = path
+                parsed.dateMillis?.let { dateText = SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(it)) }
+                parsed.amount?.let { amount = it.toString() }
+                if (parsed.looksLikeFuel) {
+                    type = "Заправка"
+                    parsed.liters?.let { liters = it.toString() }
+                    parsed.station?.let { station = it }
+                } else if (parsed.serviceDescription != null) {
+                    type = "ТО"
+                    title = parsed.serviceDescription
+                }
+                receiptMessage = buildString {
+                    append("Чек прикреплён. ")
+                    append(if (parsed.looksLikeFuel) "Похоже на заправку." else "Похоже на обслуживание или расход.")
+                    if (parsed.dateMillis == null) append(" Дату проверь вручную.")
+                    if (parsed.amount == null) append(" Сумму проверь вручную.")
+                    if (parsed.looksLikeFuel && parsed.liters == null) append(" Литры не найдены — введи вручную.")
+                }
+            }.onFailure { receiptMessage = "Не удалось распознать чек: ${it.message ?: "ошибка"}" }
         }
+    }
+    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) processReceipt(uri)
+    }
+    val cameraCapture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success) cameraUri?.let { processReceipt(it) }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -697,10 +702,22 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
                         types.forEach { option -> DropdownMenuItem(text = { Text(option) }, onClick = { type = option; if (expense == null) includeInCostPerKm = option != "Штраф" && option != "Покупка автомобиля"; open = false }) }
                     }
                 }
-                OutlinedButton(onClick = { receiptPicker.launch("image/*") }, enabled = !receiptLoading, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.ReceiptLong, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (receiptPath.isBlank()) "Сфотографировать / выбрать чек" else "Заменить фото чека")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        val dir = java.io.File(context.cacheDir, "receipts").apply { mkdirs() }
+                        val photo = java.io.File.createTempFile("receipt_", ".jpg", dir)
+                        cameraUri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photo)
+                        cameraUri?.let { cameraCapture.launch(it) }
+                    }, enabled = !receiptLoading, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.PhotoCamera, contentDescription = null)
+                        Spacer(Modifier.width(5.dp))
+                        Text("Камера")
+                    }
+                    OutlinedButton(onClick = { receiptPicker.launch("image/*") }, enabled = !receiptLoading, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                        Spacer(Modifier.width(5.dp))
+                        Text("Галерея")
+                    }
                 }
                 if (receiptLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 receiptMessage?.let { Text(it, color = if (receiptPath.isNotBlank()) Accent else Color(0xFFFF8585), fontSize = 12.sp) }
