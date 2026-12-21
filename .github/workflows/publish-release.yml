@@ -1,0 +1,68 @@
+name: Publish AutoLedger Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Версия без префикса v, например 2.3.0"
+        required: true
+        type: string
+      artifact_run_id:
+        description: "ID успешного запуска Build AutoLedger APK"
+        required: true
+        type: string
+      artifact_name:
+        description: "Точное имя APK-артефакта"
+        required: true
+        type: string
+      release_notes:
+        description: "Полный текст заметок к релизу"
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate inputs and source build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          RUN_ID: ${{ inputs.artifact_run_id }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid version"; exit 1; }
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid workflow run ID"; exit 1; }
+          RUN_JSON="$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json status,conclusion,workflowName)"
+          echo "$RUN_JSON" | jq -e '.status == "completed" and .conclusion == "success" and .workflowName == "Build AutoLedger APK"' >/dev/null
+          TAG="v$VERSION"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refusing to overwrite it."
+            exit 1
+          fi
+      - name: Download APK artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.artifact_run_id }}
+          ARTIFACT_NAME: ${{ inputs.artifact_name }}
+        run: |
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT_NAME" --dir release-assets
+          APK="$(find release-assets -type f -name '*.apk' -print -quit)"
+          test -n "$APK" || { echo "APK not found in artifact"; exit 1; }
+          mkdir -p release
+          cp "$APK" "release/AutoLedger-${{ inputs.version }}.apk"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.release_notes }}
+        run: |
+          printf '%s\n' "$NOTES" > release-notes.md
+          gh release create "v$VERSION" "release/AutoLedger-$VERSION.apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target main \
+            --title "AutoLedger $VERSION" \
+            --notes-file release-notes.md
