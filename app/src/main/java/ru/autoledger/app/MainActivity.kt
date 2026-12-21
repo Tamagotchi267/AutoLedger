@@ -421,11 +421,11 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
                     if (parsed != null && position.index == dateText.trim().length) parsed.time else null
                 }
                 val dueMileage = mileageText.toIntOrNull() ?: 0
-                val intervalMonths = intervalMonthsText.toIntOrNull() ?: 0
-                val intervalKm = intervalKmText.toIntOrNull() ?: 0
+                val intervalMonths = if (intervalMonthsText.isBlank()) 0 else intervalMonthsText.toIntOrNull() ?: -1
+                val intervalKm = if (intervalKmText.isBlank()) 0 else intervalKmText.toIntOrNull() ?: -1
                 if (title.isBlank()) error = "Укажи название обслуживания."
                 else if (parsedDate == null) error = "Проверь дату. Формат: ДД.ММ.ГГГГ."
-                else if (dueMileage < 0 || intervalMonths < 0 || intervalKm < 0) error = "Пробег и интервалы не могут быть отрицательными."
+                else if (dueMileage < 0 || intervalMonths < 0 || intervalKm < 0) error = "Проверь пробег и интервалы повторения."
                 else if (parsedDate == 0L && dueMileage == 0) error = "Укажи дату или пробег."
                 else if (intervalMonths == 0 && intervalKm == 0 && (intervalMonthsText.isNotBlank() || intervalKmText.isNotBlank())) error = "Проверь интервалы повторения."
                 else onSave(MaintenanceReminder(id = reminder?.id ?: 0L, carId = carId, title = title.trim(), dueDate = parsedDate, dueMileage = dueMileage, notes = notes.trim(), completed = reminder?.completed ?: false, intervalMonths = intervalMonths, intervalKm = intervalKm))
@@ -624,13 +624,13 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
                     val position = ParsePosition(0)
                     format.parse(purchaseDate.trim(), position)?.time?.takeIf { position.index == purchaseDate.trim().length }
                 }
-                val price = purchasePrice.replace(',', '.').toDoubleOrNull() ?: 0.0
+                val price = if (purchasePrice.isBlank()) 0.0 else purchasePrice.replace(',', '.').toDoubleOrNull()
                 if (brand.isBlank() || model.isBlank()) error = "Укажи марку и модель."
                 else if (year.toIntOrNull() == null || year.toInt() !in 1886..2100) error = "Проверь год выпуска."
                 else if (mileage.toIntOrNull() == null || mileage.toInt() < 0) error = "Пробег должен быть неотрицательным числом."
                 else if (purchaseDate.isNotBlank() && parsedDate == null) error = "Проверь дату покупки."
-                else if (price < 0.0) error = "Цена покупки не может быть отрицательной."
-                else onSave(Car(car?.id ?: 0, brand.trim(), model.trim(), year.toInt(), plate.trim(), vin.trim(), fuel, mileage.toInt(), parsedDate ?: 0L, price))
+                else if (price == null || price < 0.0) error = "Проверь цену покупки."
+                else onSave(Car(car?.id ?: 0, brand.trim(), model.trim(), year.toInt(), plate.trim(), vin.trim(), fuel, mileage.toInt(), parsedDate ?: 0L, price ?: 0.0))
             }) { Text("Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
