@@ -199,7 +199,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { showBackup = false },
                 title = { Text("Резервная копия") },
-                text = { Text("Сохрани все автомобили и расходы в файл или восстанови данные из ранее созданной копии. Восстановление заменит текущие данные.") },
+                text = { Text("Сохрани автомобили, расходы и напоминания в файл или восстанови данные из ранее созданной копии. Восстановление заменит текущие данные.") },
                 confirmButton = {
                     TextButton(onClick = {
                         showBackup = false
@@ -353,6 +353,7 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun ReminderDialog(cars: List<Car>, selectedCarId: Long?, onDismiss: () -> Unit, onSave: (MaintenanceReminder) -> Unit) {
     var carId by remember { mutableStateOf(selectedCarId ?: cars.first().id) }
     var title by remember { mutableStateOf("Замена масла") }
