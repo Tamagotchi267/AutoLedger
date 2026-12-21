@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
     var reminderToEdit by remember { mutableStateOf<MaintenanceReminder?>(null) }
     fun refresh() { cars = db.cars(); selected = selected?.takeIf { id -> cars.any { it.id == id } } ?: cars.firstOrNull()?.id; expenses = selected?.let { db.expenses(it) } ?: emptyList(); reminders = db.reminders() }
     var showBackup by remember { mutableStateOf(false) }
+    var updateCheckRequested by remember { mutableStateOf(false) }
     var pendingBackupUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var backupMessage by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -112,6 +113,7 @@ class MainActivity : ComponentActivity() {
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("AUTOLEDGER", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { updateCheckRequested = true }) { Icon(Icons.Default.Refresh, contentDescription = "Проверить обновления", tint = Accent) }
                     IconButton(onClick = { showBackup = true }) { Icon(Icons.Default.Backup, contentDescription = "Резервная копия", tint = Accent) }
                 }
                 Text(when(tab) { 0 -> "Мои автомобили"; 1 -> "История расходов"; 2 -> "Аналитика"; else -> "ТО и напоминания" }, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
@@ -259,6 +261,7 @@ class MainActivity : ComponentActivity() {
         backupMessage?.let { message ->
             AlertDialog(onDismissRequest = { backupMessage = null }, title = { Text("AutoLedger") }, text = { Text(message) }, confirmButton = { TextButton(onClick = { backupMessage = null }) { Text("ОК") } })
         }
+        AppUpdater(checkRequested = updateCheckRequested, onRequestConsumed = { updateCheckRequested = false })
     }
 }
 
