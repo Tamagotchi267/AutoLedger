@@ -42,8 +42,9 @@ class ReminderNotificationWorker(context: Context, params: WorkerParameters) : W
             if (!reminder.completed && (dueByDate || dueByMileage)) {
                 if (!preferences.getBoolean(key, false)) {
                     val car = cars.firstOrNull { it.id == reminder.carId }
-                    showNotification(applicationContext, reminder.id, reminder.title, car?.title ?: "Автомобиль")
-                    editor.putBoolean(key, true)
+                    if (showNotification(applicationContext, reminder.id, reminder.title, car?.title ?: "Автомобиль")) {
+                        editor.putBoolean(key, true)
+                    }
                 }
             } else {
                 editor.remove(key)
@@ -83,7 +84,7 @@ class ReminderNotificationWorker(context: Context, params: WorkerParameters) : W
             }
         }
 
-        private fun showNotification(context: Context, id: Long, title: String, car: String) {
+        private fun showNotification(context: Context, id: Long, title: String, car: String): Boolean {
             val intent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
@@ -102,8 +103,10 @@ class ReminderNotificationWorker(context: Context, params: WorkerParameters) : W
                 .build()
             try {
                 NotificationManagerCompat.from(context).notify(id.toInt(), notification)
+                return true
             } catch (_: SecurityException) {
-                // Notifications are optional; the app remains usable when permission is denied.
+                // Retry on a later check if notification permission is granted afterward.
+                return false
             }
         }
     }
