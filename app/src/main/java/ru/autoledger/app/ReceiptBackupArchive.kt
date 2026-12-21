@@ -40,6 +40,13 @@ object ReceiptBackupArchive {
             photoEntries[entry] = bytes
         }
         val jsonBytes = root.toString(2).toByteArray(Charsets.UTF_8)
+        require(jsonBytes.isNotEmpty() && jsonBytes.size.toLong() <= MAX_ENTRY_BYTES) {
+            "Данные резервной копии превышают допустимый размер 25 МБ"
+        }
+        val totalArchivePayload = jsonBytes.size.toLong() + photoEntries.values.sumOf { it.size.toLong() }
+        require(totalArchivePayload <= MAX_ARCHIVE_BYTES) {
+            "Общий размер резервной копии превышает допустимый предел 100 МБ"
+        }
         val checksums = JSONObject().put("backup.json", sha256(jsonBytes))
         photoEntries.forEach { (name, bytes) -> checksums.put(name, sha256(bytes)) }
         val manifest = JSONObject()
