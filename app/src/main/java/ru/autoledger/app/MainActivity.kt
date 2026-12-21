@@ -59,11 +59,13 @@ class MainActivity : ComponentActivity() {
     var showCar by remember { mutableStateOf(false) }
     var editCar by remember { mutableStateOf<Car?>(null) }
     var showExpense by remember { mutableStateOf(false) }
+    var expenseToEdit by remember { mutableStateOf<Expense?>(null) }
     var categoryDetail by remember { mutableStateOf<String?>(null) }
     var expenseDetail by remember { mutableStateOf<Expense?>(null) }
     var tab by remember { mutableStateOf(0) }
     var reminders by remember { mutableStateOf(db.reminders()) }
     var showReminder by remember { mutableStateOf(false) }
+    var reminderToEdit by remember { mutableStateOf<MaintenanceReminder?>(null) }
     fun refresh() { cars = db.cars(); selected = selected?.takeIf { id -> cars.any { it.id == id } } ?: cars.firstOrNull()?.id; expenses = selected?.let { db.expenses(it) } ?: emptyList(); reminders = db.reminders() }
     var showBackup by remember { mutableStateOf(false) }
     var pendingBackupUri by remember { mutableStateOf<android.net.Uri?>(null) }
@@ -103,7 +105,7 @@ class MainActivity : ComponentActivity() {
             }
         }, floatingActionButton = {
             if (tab == 0) FloatingActionButton(onClick = { editCar = null; showCar = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить автомобиль") }
-            else if (tab == 1 && selected != null) FloatingActionButton(onClick = { showExpense = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить расход") }
+            else if (tab == 1 && selected != null) FloatingActionButton(onClick = { expenseToEdit = null; showExpense = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить расход") }
             else if (tab == 3 && cars.isNotEmpty()) FloatingActionButton(onClick = { showReminder = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить напоминание") }
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp).then(if (tab == 2 || tab == 3) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
@@ -182,7 +184,7 @@ class MainActivity : ComponentActivity() {
                                 if (activeReminders.isEmpty()) Text("Активных напоминаний нет", color = Muted)
                                 activeReminders.forEach { reminder ->
                                     val car = cars.firstOrNull { it.id == reminder.carId }
-                                    ReminderCard(reminder, car, reminderIsDue(reminder, mileageByCar[reminder.carId] ?: 0), onDone = { db.completeReminder(reminder.id); refresh() }, onDelete = { db.deleteReminder(reminder.id); refresh() })
+                                    ReminderCard(reminder, car, reminderIsDue(reminder, mileageByCar[reminder.carId] ?: 0), onEdit = { reminderToEdit = reminder; showReminder = true }, onDone = { db.completeReminder(reminder.id); refresh() }, onDelete = { db.deleteReminder(reminder.id); refresh() })
                                     Spacer(Modifier.height(8.dp))
                                 }
                                 if (completedReminders.isNotEmpty()) {
@@ -199,14 +201,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (showReminder) ReminderDialog(cars, selected, { showReminder = false }, { reminder -> db.saveReminder(reminder); showReminder = false; refresh() })
+        if (showReminder) ReminderDialog(cars, selected, reminderToEdit, { showReminder = false; reminderToEdit = null }, { reminder -> db.saveReminder(reminder); if (reminder.id > 0) context.getSharedPreferences("reminder_notifications", android.content.Context.MODE_PRIVATE).edit().remove("reminder_${reminder.id}").apply(); ReminderNotificationWorker.schedule(context); showReminder = false; reminderToEdit = null; refresh() })
         if (showCar) CarDialog(editCar, { showCar = false }, { car -> db.saveCar(car); showCar = false; refresh() })
-        if (showExpense && selected != null) ExpenseDialog(selected!!, { showExpense = false }, { expense -> db.saveExpense(expense); showExpense = false; refresh() })
+        if (showExpense && selected != null) ExpenseDialog(selected!!, expenseToEdit, { showExpense = false; expenseToEdit = null }, { expense -> db.saveExpense(expense); showExpense = false; expenseToEdit = null; refresh() })
         categoryDetail?.let { type ->
             val itemsForCategory = cars.flatMap { db.expenses(it.id) }.filter { it.type == type }.sortedByDescending { it.date }
             CategoryExpensesDialog(type, itemsForCategory, { categoryDetail = null }, { expenseDetail = it })
         }
-        expenseDetail?.let { expense -> ExpenseDetailsDialog(expense, { expenseDetail = null }) }
+        expenseDetail?.let { expense -> ExpenseDetailsDialog(expense, { expenseDetail = null }, { expenseToEdit = expense; showExpense = true; expenseDetail = null }) }
         if (showBackup) {
             AlertDialog(
                 onDismissRequest = { showBackup = false },
@@ -345,7 +347,7 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
     !reminder.completed && ((reminder.dueDate > 0L && reminder.dueDate <= System.currentTimeMillis()) ||
         (reminder.dueMileage > 0 && mileage >= reminder.dueMileage))
 
-@Composable private fun ReminderCard(reminder: MaintenanceReminder, car: Car?, due: Boolean, onDone: () -> Unit, onDelete: () -> Unit, completed: Boolean = false) {
+@Composable private fun ReminderCard(reminder: MaintenanceReminder, car: Car?, due: Boolean, onEdit: () -> Unit, onDone: () -> Unit, onDelete: () -> Unit, completed: Boolean = false) {
     Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -358,7 +360,10 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
             if (reminder.dueMileage > 0) Text("Пробег: ${reminder.dueMileage} км", color = if (due && (car?.mileage ?: 0) >= reminder.dueMileage) Color(0xFFFF8585) else Muted, fontSize = 12.sp)
             if (reminder.notes.isNotBlank()) Text(reminder.notes, color = Muted, fontSize = 12.sp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                if (!completed) TextButton(onClick = onDone) { Text("Отметить выполненным") }
+                if (!completed) {
+                    TextButton(onClick = onEdit) { Text("Изменить") }
+                    TextButton(onClick = onDone) { Text("Выполнено") }
+                }
                 TextButton(onClick = onDelete) { Text("Удалить", color = Color(0xFFFF8585)) }
             }
         }
@@ -366,16 +371,16 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun ReminderDialog(cars: List<Car>, selectedCarId: Long?, onDismiss: () -> Unit, onSave: (MaintenanceReminder) -> Unit) {
-    var carId by remember { mutableStateOf(selectedCarId ?: cars.first().id) }
-    var title by remember { mutableStateOf("Замена масла") }
-    var dateText by remember { mutableStateOf("") }
-    var mileageText by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
+@Composable private fun ReminderDialog(cars: List<Car>, selectedCarId: Long?, reminder: MaintenanceReminder?, onDismiss: () -> Unit, onSave: (MaintenanceReminder) -> Unit) {
+    var carId by remember(reminder) { mutableStateOf(reminder?.carId ?: selectedCarId ?: cars.first().id) }
+    var title by remember(reminder) { mutableStateOf(reminder?.title ?: "Замена масла") }
+    var dateText by remember(reminder) { mutableStateOf(if (reminder != null && reminder.dueDate > 0L) SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(reminder.dueDate)) else "") }
+    var mileageText by remember(reminder) { mutableStateOf(reminder?.dueMileage?.takeIf { it > 0 }?.toString() ?: "") }
+    var notes by remember(reminder) { mutableStateOf(reminder?.notes ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Новое напоминание") },
+        title = { Text(if (reminder == null) "Новое напоминание" else "Изменить напоминание") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 var expanded by remember { mutableStateOf(false) }
@@ -407,7 +412,7 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
                 else if (dueMileage < 0 || (parsedDate == 0L && dueMileage == 0)) error = "Укажи дату или пробег."
                 else {
                     error = null
-                    onSave(MaintenanceReminder(carId = carId, title = title.trim(), dueDate = parsedDate, dueMileage = dueMileage, notes = notes.trim()))
+                    onSave(MaintenanceReminder(id = reminder?.id ?: 0L, carId = carId, title = title.trim(), dueDate = parsedDate, dueMileage = dueMileage, notes = notes.trim(), completed = reminder?.completed ?: false))
                 }
             }) { Text("Сохранить") }
         },
@@ -467,29 +472,28 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
     AlertDialog(onDismissRequest = onDismiss, title = { Text(if (car == null) "Новый автомобиль" else "Изменить автомобиль") }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Field("Марка", brand) { brand = it }; Field("Модель", model) { model = it }; Field("Год выпуска", year, KeyboardType.Number) { year = it }; Field("Госномер", plate) { plate = it }; Field("VIN", vin) { vin = it }; Field("Пробег, км", mileage, KeyboardType.Number) { mileage = it }; var open by remember { mutableStateOf(false) }; ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = !open }) { OutlinedTextField(fuel, {}, readOnly = true, label = { Text("Топливо") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, modifier = Modifier.menuAnchor().fillMaxWidth()); ExposedDropdownMenu(open, { open = false }) { listOf("Бензин","Дизель","Газ","Гибрид","Электро").forEach { DropdownMenuItem(text = { Text(it) }, onClick = { fuel = it; open = false }) } } } } }, confirmButton = { TextButton(onClick = { if (brand.isNotBlank() && model.isNotBlank()) onSave(Car(car?.id ?: 0, brand.trim(), model.trim(), year.toIntOrNull() ?: 2020, plate.trim(), vin.trim(), fuel, mileage.toIntOrNull() ?: 0)) }) { Text("Сохранить") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
 }
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun ExpenseDialog(carId: Long, onDismiss: () -> Unit, onSave: (Expense) -> Unit) {
+@Composable private fun ExpenseDialog(carId: Long, expense: Expense?, onDismiss: () -> Unit, onSave: (Expense) -> Unit) {
     val types = listOf("Заправка","ТО","Ремонт","Страховка","Мойка","Парковка","Шины","Налог","Штраф","Покупка автомобиля","Другое")
-    var type by remember { mutableStateOf(types[0]) }
-    var title by remember { mutableStateOf("") }
-    var station by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
-    var mileage by remember { mutableStateOf("") }
-    var liters by remember { mutableStateOf("") }
-    var fullTank by remember { mutableStateOf(false) }
-    var details by remember { mutableStateOf("") }
-    var validationError by remember { mutableStateOf<String?>(null) }
-    var includeInCostPerKm by remember { mutableStateOf(true) }
-    LaunchedEffect(type) { includeInCostPerKm = type != "Штраф" && type != "Покупка автомобиля" }
+    var type by remember(expense) { mutableStateOf(expense?.type ?: types[0]) }
+    var title by remember(expense) { mutableStateOf(if (expense?.type == "Заправка") "" else expense?.title ?: "") }
+    var station by remember(expense) { mutableStateOf(expense?.title?.removePrefix("Заправка — ")?.takeIf { expense.type == "Заправка" && it != "Заправка" } ?: "") }
+    var amount by remember(expense) { mutableStateOf(expense?.amount?.toString() ?: "") }
+    var mileage by remember(expense) { mutableStateOf(expense?.mileage?.takeIf { it > 0 }?.toString() ?: "") }
+    var liters by remember(expense) { mutableStateOf(expense?.liters?.takeIf { it > 0.0 }?.toString() ?: "") }
+    var fullTank by remember(expense) { mutableStateOf(expense?.fullTank ?: false) }
+    var details by remember(expense) { mutableStateOf(expense?.details ?: "") }
+    var validationError by remember(expense) { mutableStateOf<String?>(null) }
+    var includeInCostPerKm by remember(expense) { mutableStateOf(expense?.includeInCostPerKm ?: (types[0] != "Штраф")) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Новый расход") },
+        title = { Text(if (expense == null) "Новый расход" else "Изменить расход") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 var open by remember { mutableStateOf(false) }
                 ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = !open }) {
                     OutlinedTextField(type, {}, readOnly = true, label = { Text("Категория") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, modifier = Modifier.menuAnchor().fillMaxWidth())
                     ExposedDropdownMenu(open, { open = false }) {
-                        types.forEach { DropdownMenuItem(text = { Text(it) }, onClick = { type = it; open = false }) }
+                        types.forEach { option -> DropdownMenuItem(text = { Text(option) }, onClick = { type = option; if (expense == null) includeInCostPerKm = option != "Штраф" && option != "Покупка автомобиля"; open = false }) }
                     }
                 }
                 if (type == "Заправка") Field("АЗС (необязательно)", station) { station = it }
@@ -524,8 +528,8 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
                         if (station.isBlank()) "Заправка" else "Заправка — ${station.trim()}"
                     } else title.trim()
                     onSave(Expense(
-                        carId = carId, type = type, title = expenseTitle, amount = sum,
-                        mileage = odometer, details = details,
+                        id = expense?.id ?: 0L, carId = carId, type = type, title = expenseTitle, amount = sum,
+                        date = expense?.date ?: System.currentTimeMillis(), mileage = odometer, details = details,
                         liters = volume,
                         includeInCostPerKm = includeInCostPerKm,
                         fullTank = type == "Заправка" && fullTank
@@ -568,7 +572,7 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
     )
 }
 
-@Composable private fun ExpenseDetailsDialog(expense: Expense, onDismiss: () -> Unit) {
+@Composable private fun ExpenseDetailsDialog(expense: Expense, onDismiss: () -> Unit, onEdit: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(expense.title) },
@@ -584,7 +588,8 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
                 Text(if (expense.includeInCostPerKm) "Учитывается в стоимости километра" else "Не учитывается в стоимости километра", color = if (expense.includeInCostPerKm) Accent else Muted)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } }
+        confirmButton = { TextButton(onClick = onEdit) { Text("Изменить") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } }
     )
 }
 
