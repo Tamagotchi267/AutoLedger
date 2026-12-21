@@ -28,6 +28,7 @@ object ReceiptBackupArchive {
         for (i in 0 until expenses.length()) {
             val expense = expenses.getJSONObject(i)
             val path = expense.optString("receiptPath", "")
+            expense.remove("receiptPath")
             if (path.isBlank()) continue
             val file = java.io.File(path)
             if (!file.isFile || !file.canRead()) continue
