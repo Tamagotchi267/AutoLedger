@@ -650,6 +650,41 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
     var details by remember(expense) { mutableStateOf(expense?.details ?: "") }
     var validationError by remember(expense) { mutableStateOf<String?>(null) }
     var includeInCostPerKm by remember(expense) { mutableStateOf(expense?.includeInCostPerKm ?: (types[0] != "Штраф")) }
+    var receiptPath by remember(expense) { mutableStateOf(expense?.receiptPath ?: "") }
+    var receiptLoading by remember { mutableStateOf(false) }
+    var receiptMessage by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            receiptLoading = true
+            receiptMessage = "Распознаю чек…"
+            scope.launch {
+                val result = runCatching { withContext(Dispatchers.IO) { ReceiptOcr.scan(context, uri) } }
+                receiptLoading = false
+                result.onSuccess { (path, parsed) ->
+                    receiptPath = path
+                    parsed.dateMillis?.let { dateText = SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(it)) }
+                    parsed.amount?.let { amount = it.toString() }
+                    if (parsed.looksLikeFuel) {
+                        type = "Заправка"
+                        parsed.liters?.let { liters = it.toString() }
+                        parsed.station?.let { station = it }
+                    } else if (parsed.serviceDescription != null) {
+                        type = "ТО"
+                        title = parsed.serviceDescription
+                    }
+                    receiptMessage = buildString {
+                        append("Чек прикреплён. ")
+                        append(if (parsed.looksLikeFuel) "Похоже на заправку." else "Похоже на обслуживание или расход.")
+                        if (parsed.dateMillis == null) append(" Дату проверь вручную.")
+                        if (parsed.amount == null) append(" Сумму проверь вручную.")
+                        if (parsed.looksLikeFuel && parsed.liters == null) append(" Литры не найдены — введи вручную.")
+                    }
+                }.onFailure { receiptMessage = "Не удалось распознать чек: ${it.message ?: "ошибка"}" }
+            }
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (expense == null) "Новый расход" else "Изменить расход") },
@@ -662,6 +697,14 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
                         types.forEach { option -> DropdownMenuItem(text = { Text(option) }, onClick = { type = option; if (expense == null) includeInCostPerKm = option != "Штраф" && option != "Покупка автомобиля"; open = false }) }
                     }
                 }
+                OutlinedButton(onClick = { receiptPicker.launch("image/*") }, enabled = !receiptLoading, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.DocumentScanner, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (receiptPath.isBlank()) "Сфотографировать / выбрать чек" else "Заменить фото чека")
+                }
+                if (receiptLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                receiptMessage?.let { Text(it, color = if (receiptPath.isNotBlank()) Accent else Color(0xFFFF8585), fontSize = 12.sp) }
+                if (receiptPath.isNotBlank()) Text("Фото чека сохранено в приложении", color = Muted, fontSize = 11.sp)
                 if (type == "Заправка") Field("АЗС (необязательно)", station) { station = it }
                 else Field(if (type == "ТО" || type == "Ремонт") "Какая работа выполнена?" else "Название / описание", title) { title = it }
                 Field("Дата (ДД.ММ.ГГГГ)", dateText) { dateText = it }
