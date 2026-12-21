@@ -50,7 +50,7 @@
 
 1. Открой вкладку **Actions** репозитория.
 2. Выбери последний успешный запуск **Build AutoLedger APK**.
-3. В разделе **Artifacts** скачай `AutoLedger-2.4-release-apk`.
+3. В разделе **Artifacts** скачай `AutoLedger-2.5.0-release-apk`.
 4. Распакуй ZIP-архив `AutoLedger-2.5.0-release-apk` и установи `app-release.apk` на Android.
 
 APK подписывается постоянным release-ключом, хранящимся в GitHub Actions Secrets. Не удаляй приложение перед обновлением: установка поверх предыдущей версии сохраняет локальную базу данных.
