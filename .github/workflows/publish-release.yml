@@ -35,7 +35,10 @@ jobs:
           [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid workflow run ID"; exit 1; }
           RUN_JSON="$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json status,conclusion,workflowName,headSha)"
           echo "$RUN_JSON" | jq -e '.status == "completed" and .conclusion == "success" and .workflowName == "Build AutoLedger APK"' >/dev/null
-          echo "SOURCE_SHA=$(echo "$RUN_JSON" | jq -r '.headSha')" >> "$GITHUB_ENV"
+          SOURCE_SHA="$(echo "$RUN_JSON" | jq -r '.headSha')"
+          SOURCE_VERSION="$(git show "$SOURCE_SHA:app/build.gradle.kts" | sed -n 's/.*versionName = "\([^"]*\)".*/\1/p')"
+          [[ "$SOURCE_VERSION" == "$VERSION" ]] || { echo "Artifact run version $SOURCE_VERSION does not match requested $VERSION"; exit 1; }
+          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
           test -f "docs/releases/v$VERSION.md" || { echo "Release notes docs/releases/v$VERSION.md not found"; exit 1; }
           TAG="v$VERSION"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -47,12 +50,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.artifact_run_id }}
           ARTIFACT_NAME: ${{ inputs.artifact_name }}
+          VERSION: ${{ inputs.version }}
         run: |
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT_NAME" --dir release-assets
           APK="$(find release-assets -type f -name '*.apk' -print -quit)"
           test -n "$APK" || { echo "APK not found in artifact"; exit 1; }
           mkdir -p release
-          cp "$APK" "release/AutoLedger-${{ inputs.version }}.apk"
+          cp "$APK" "release/AutoLedger-$VERSION.apk"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
