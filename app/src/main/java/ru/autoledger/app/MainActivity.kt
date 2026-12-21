@@ -42,6 +42,8 @@ class MainActivity : ComponentActivity() {
     var showCar by remember { mutableStateOf(false) }
     var editCar by remember { mutableStateOf<Car?>(null) }
     var showExpense by remember { mutableStateOf(false) }
+    var categoryDetail by remember { mutableStateOf<String?>(null) }
+    var expenseDetail by remember { mutableStateOf<Expense?>(null) }
     var tab by remember { mutableStateOf(0) }
     fun refresh() { cars = db.cars(); selected = selected?.takeIf { id -> cars.any { it.id == id } } ?: cars.firstOrNull()?.id; expenses = selected?.let { db.expenses(it) } ?: emptyList() }
     LaunchedEffect(Unit) { refresh() }
@@ -78,17 +80,32 @@ class MainActivity : ComponentActivity() {
                             SummaryCard("Всего расходов", money(total), "${expenses.size} операций")
                             Spacer(Modifier.height(12.dp))
                             if (expenses.isEmpty()) EmptyState("Расходов пока нет", "Нажми +, чтобы добавить первую операцию")
-                            else LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) { items(expenses, key = { it.id }) { e -> ExpenseCard(e) { db.deleteExpense(e.id); refresh() } } }
+                            else LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) { items(expenses, key = { it.id }) { e -> ExpenseCard(e, onClick = { expenseDetail = e }, onDelete = { db.deleteExpense(e.id); refresh() }) } }
                         }
                     }
                     else -> {
                         if (cars.isEmpty()) EmptyState("Нет данных для анализа", "Добавь автомобиль и начни записывать расходы")
                         else {
-                            val all = cars.flatMap { db.expenses(it.id) }
+                            val expensesByCar = cars.associate { it.id to db.expenses(it.id) }
+                            val all = expensesByCar.values.flatten()
+                            val distances = cars.mapNotNull { car ->
+                                val distance = reliableDistance(car, expensesByCar[car.id].orEmpty())
+                                if (distance != null && distance > 0) Triple(car.id, distance, expensesByCar[car.id].orEmpty()) else null
+                            }
+                            val totalDistance = distances.sumOf { it.second }
+                            val eligible = distances.flatMap { it.third }.filter { it.includeInCostPerKm }
+                            val eligibleWithoutFuel = eligible.filter { it.type != "Заправка" }
                             SummaryCard("Все расходы", money(all.sumOf { it.amount }), "По ${cars.size} автомобилям")
+                            Spacer(Modifier.height(10.dp))
+                            SummaryCard("Стоимость владения на 1 км", if (totalDistance > 0) money(eligible.sumOf { it.amount } / totalDistance) else "Недостаточно данных", "По пробегу ${distances.size} из ${cars.size} авто")
+                            Spacer(Modifier.height(8.dp))
+                            SummaryCard("Расходы на 1 км без топлива", if (totalDistance > 0) money(eligibleWithoutFuel.sumOf { it.amount } / totalDistance) else "Недостаточно данных", "Учитываются отмеченные расходы, кроме заправок")
                             Spacer(Modifier.height(12.dp))
-                            all.groupBy { it.type }.forEach { (type, list) -> SummaryCard(type, money(list.sumOf { it.amount }), "${list.size} операций") ; Spacer(Modifier.height(8.dp)) }
-                            Text("Данные сохраняются на этом устройстве.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
+                            all.groupBy { it.type }.toList().sortedBy { it.first }.forEach { (type, list) ->
+                                SummaryCard(type, money(list.sumOf { it.amount }), "${list.size} операций • нажми, чтобы открыть", onClick = { categoryDetail = type })
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            Text("Километраж рассчитан по положительным последовательным показаниям одометра. Автомобили без достаточных данных не включаются.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
                         }
                     }
                 }
@@ -96,6 +113,11 @@ class MainActivity : ComponentActivity() {
         }
         if (showCar) CarDialog(editCar, { showCar = false }, { car -> db.saveCar(car); showCar = false; refresh() })
         if (showExpense && selected != null) ExpenseDialog(selected!!, { showExpense = false }, { expense -> db.saveExpense(expense); showExpense = false; refresh() })
+        categoryDetail?.let { type ->
+            val itemsForCategory = cars.flatMap { db.expenses(it.id) }.filter { it.type == type }.sortedByDescending { it.date }
+            CategoryExpensesDialog(type, itemsForCategory, { categoryDetail = null }, { expenseDetail = it })
+        }
+        expenseDetail?.let { expense -> ExpenseDetailsDialog(expense, { expenseDetail = null }) }
     }
 }
 
@@ -108,8 +130,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-@Composable private fun SummaryCard(title: String, value: String, sub: String) { Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) { Text(title, color = Muted, fontSize = 13.sp); Text(value, color = Accent, fontSize = 25.sp, fontWeight = FontWeight.Bold); Text(sub, color = Muted, fontSize = 12.sp) } } }
-@Composable private fun ExpenseCard(e: Expense, onDelete: () -> Unit) { Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(e.title, color = Color.White, fontWeight = FontWeight.SemiBold); Text("${e.type} • ${SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(e.date))}", color = Muted, fontSize = 12.sp); if (e.mileage > 0) Text("${e.mileage} км", color = Muted, fontSize = 12.sp) }; Column(horizontalAlignment = Alignment.End) { Text(money(e.amount), color = Accent, fontWeight = FontWeight.Bold); IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, "Удалить", tint = Muted) } } } } }
+@Composable private fun SummaryCard(title: String, value: String, sub: String, onClick: (() -> Unit)? = null) { Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)) { Column(Modifier.padding(16.dp)) { Text(title, color = Muted, fontSize = 13.sp); Text(value, color = Accent, fontSize = 25.sp, fontWeight = FontWeight.Bold); Text(sub, color = Muted, fontSize = 12.sp) } } }
+@Composable private fun ExpenseCard(e: Expense, onClick: () -> Unit, onDelete: () -> Unit) { Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { onClick() }) { Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(e.title, color = Color.White, fontWeight = FontWeight.SemiBold); Text("${e.type} • ${SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(e.date))}", color = Muted, fontSize = 12.sp); if (e.mileage > 0) Text("${e.mileage} км", color = Muted, fontSize = 12.sp) }; Column(horizontalAlignment = Alignment.End) { Text(money(e.amount), color = Accent, fontWeight = FontWeight.Bold); IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, "Удалить", tint = Muted) } } } } }
 @Composable private fun EmptyState(title: String, subtitle: String) { Column(Modifier.fillMaxWidth().padding(top = 55.dp), horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Default.DirectionsCar, null, tint = Muted, modifier = Modifier.size(54.dp)); Spacer(Modifier.height(14.dp)); Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(6.dp)); Text(subtitle, color = Muted, fontSize = 13.sp) } }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -119,9 +141,119 @@ class MainActivity : ComponentActivity() {
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun ExpenseDialog(carId: Long, onDismiss: () -> Unit, onSave: (Expense) -> Unit) {
-    val types = listOf("Заправка","ТО","Ремонт","Страховка","Мойка","Парковка","Шины","Налог","Другое")
-    var type by remember { mutableStateOf(types[0]) }; var title by remember { mutableStateOf("") }; var amount by remember { mutableStateOf("") }; var mileage by remember { mutableStateOf("") }; var liters by remember { mutableStateOf("") }; var details by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Новый расход") }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { var open by remember { mutableStateOf(false) }; ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = !open }) { OutlinedTextField(type, {}, readOnly = true, label = { Text("Категория") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, modifier = Modifier.menuAnchor().fillMaxWidth()); ExposedDropdownMenu(open, { open = false }) { types.forEach { DropdownMenuItem(text = { Text(it) }, onClick = { type = it; open = false }) } } }; Field("Название / описание", title) { title = it }; Field("Сумма, ₽", amount, KeyboardType.Decimal) { amount = it }; Field("Пробег, км", mileage, KeyboardType.Number) { mileage = it }; if (type == "Заправка") Field("Литры", liters, KeyboardType.Decimal) { liters = it }; Field("Дополнительно", details) { details = it } } }, confirmButton = { TextButton(onClick = { val sum = amount.replace(',', '.').toDoubleOrNull(); if (title.isNotBlank() && sum != null && sum >= 0) onSave(Expense(carId = carId, type = type, title = title.trim(), amount = sum, mileage = mileage.toIntOrNull() ?: 0, details = details, liters = liters.replace(',', '.').toDoubleOrNull() ?: 0.0)) }) { Text("Сохранить") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
+    val types = listOf("Заправка","ТО","Ремонт","Страховка","Мойка","Парковка","Шины","Налог","Штраф","Покупка автомобиля","Другое")
+    var type by remember { mutableStateOf(types[0]) }
+    var title by remember { mutableStateOf("") }
+    var station by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    var mileage by remember { mutableStateOf("") }
+    var liters by remember { mutableStateOf("") }
+    var details by remember { mutableStateOf("") }
+    var includeInCostPerKm by remember { mutableStateOf(true) }
+    LaunchedEffect(type) { includeInCostPerKm = type != "Штраф" && type != "Покупка автомобиля" }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Новый расход") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                var open by remember { mutableStateOf(false) }
+                ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = !open }) {
+                    OutlinedTextField(type, {}, readOnly = true, label = { Text("Категория") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                    ExposedDropdownMenu(open, { open = false }) {
+                        types.forEach { DropdownMenuItem(text = { Text(it) }, onClick = { type = it; open = false }) }
+                    }
+                }
+                if (type == "Заправка") Field("АЗС (необязательно)", station) { station = it }
+                else Field(if (type == "ТО" || type == "Ремонт") "Какая работа выполнена?" else "Название / описание", title) { title = it }
+                Field("Сумма, ₽", amount, KeyboardType.Decimal) { amount = it }
+                Field("Пробег, км", mileage, KeyboardType.Number) { mileage = it }
+                if (type == "Заправка") Field("Литры", liters, KeyboardType.Decimal) { liters = it }
+                Field("Дополнительно", details) { details = it }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = includeInCostPerKm, onCheckedChange = { includeInCostPerKm = it })
+                    Text("Учитывать в стоимости километра", color = Color.White, fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val sum = amount.replace(',', '.').toDoubleOrNull()
+                val validTitle = type == "Заправка" || title.isNotBlank()
+                if (validTitle && sum != null && sum >= 0) {
+                    val expenseTitle = if (type == "Заправка") {
+                        if (station.isBlank()) "Заправка" else "Заправка — ${station.trim()}"
+                    } else title.trim()
+                    onSave(Expense(
+                        carId = carId, type = type, title = expenseTitle, amount = sum,
+                        mileage = mileage.toIntOrNull() ?: 0, details = details,
+                        liters = liters.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                        includeInCostPerKm = includeInCostPerKm
+                    ))
+                }
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
 }
+
+@Composable private fun CategoryExpensesDialog(type: String, expenses: List<Expense>, onDismiss: () -> Unit, onOpenExpense: (Expense) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(type) },
+        text = {
+            if (expenses.isEmpty()) Text("Операций пока нет", color = Muted)
+            else LazyColumn(modifier = Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(expenses, key = { it.id }) { expense ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Surface), modifier = Modifier.fillMaxWidth().clickable { onOpenExpense(expense) }) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(expense.title, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text(SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(expense.date)), color = Muted, fontSize = 12.sp)
+                            }
+                            Text(money(expense.amount), color = Accent, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } }
+    )
+}
+
+@Composable private fun ExpenseDetailsDialog(expense: Expense, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(expense.title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text("Категория: ${expense.type}", color = Muted)
+                Text("Дата: ${SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("ru")).format(Date(expense.date))}", color = Muted)
+                Text("Сумма: ${money(expense.amount)}", color = Accent, fontWeight = FontWeight.Bold)
+                if (expense.mileage > 0) Text("Пробег: ${expense.mileage} км", color = Muted)
+                if (expense.liters > 0) Text("Объём: ${String.format(Locale("ru"), "%.2f", expense.liters)} л", color = Muted)
+                if (expense.details.isNotBlank()) Text("Дополнительно: ${expense.details}", color = Muted)
+                Text(if (expense.includeInCostPerKm) "Учитывается в стоимости километра" else "Не учитывается в стоимости километра", color = if (expense.includeInCostPerKm) Accent else Muted)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } }
+    )
+}
+
+private fun reliableDistance(car: Car, expenses: List<Expense>): Int? {
+    val readings = expenses.filter { it.mileage > 0 }.sortedBy { it.date }.map { it.mileage }
+    if (readings.zipWithNext().any { (a, b) -> b < a }) return null
+    val current = car.mileage.takeIf { it > 0 }
+    if (readings.isEmpty()) return null
+    if (readings.size >= 2) {
+        val first = readings.first()
+        val last = readings.last()
+        if (current != null && current < last) return null
+        val end = current ?: last
+        return (end - first).takeIf { it > 0 }
+    }
+    val only = readings.first()
+    return if (current != null && current > only) current - only else null
+}
+
 @Composable private fun Field(label: String, value: String, keyboard: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) { OutlinedTextField(value, onChange, label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = keyboard), modifier = Modifier.fillMaxWidth()) }
 private fun money(v: Double): String = String.format(Locale("ru", "RU"), "%,.0f ₽", v)
