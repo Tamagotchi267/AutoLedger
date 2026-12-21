@@ -303,6 +303,7 @@ class MainActivity : ComponentActivity() {
     var liters by remember { mutableStateOf("") }
     var fullTank by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf("") }
+    var validationError by remember { mutableStateOf<String?>(null) }
     var includeInCostPerKm by remember { mutableStateOf(true) }
     LaunchedEffect(type) { includeInCostPerKm = type != "Штраф" && type != "Покупка автомобиля" }
     AlertDialog(
@@ -329,6 +330,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Field("Дополнительно", details) { details = it }
+                validationError?.let { Text(it, color = Color(0xFFFF8585), fontSize = 12.sp) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = includeInCostPerKm, onCheckedChange = { includeInCostPerKm = it })
                     Text("Учитывать в стоимости километра", color = Color.White, fontSize = 13.sp)
@@ -338,18 +340,29 @@ class MainActivity : ComponentActivity() {
         confirmButton = {
             TextButton(onClick = {
                 val sum = amount.replace(',', '.').toDoubleOrNull()
+                val volume = liters.replace(',', '.').toDoubleOrNull() ?: 0.0
+                val odometer = mileage.toIntOrNull() ?: 0
                 val validTitle = type == "Заправка" || title.isNotBlank()
-                if (validTitle && sum != null && sum >= 0) {
+                val validFuel = type != "Заправка" || (volume > 0.0 && odometer > 0)
+                if (validTitle && sum != null && sum >= 0 && validFuel) {
+                    validationError = null
                     val expenseTitle = if (type == "Заправка") {
                         if (station.isBlank()) "Заправка" else "Заправка — ${station.trim()}"
                     } else title.trim()
                     onSave(Expense(
                         carId = carId, type = type, title = expenseTitle, amount = sum,
-                        mileage = mileage.toIntOrNull() ?: 0, details = details,
-                        liters = liters.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                        mileage = odometer, details = details,
+                        liters = volume,
                         includeInCostPerKm = includeInCostPerKm,
                         fullTank = type == "Заправка" && fullTank
                     ))
+                } else {
+                    validationError = when {
+                        sum == null || sum < 0 -> "Укажи корректную сумму."
+                        !validTitle -> "Укажи название расхода."
+                        !validFuel -> "Для заправки укажи количество литров и текущий пробег."
+                        else -> "Проверь введённые данные."
+                    }
                 }
             }) { Text("Сохранить") }
         },
