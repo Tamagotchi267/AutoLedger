@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,7 +87,7 @@ class MainActivity : ComponentActivity() {
             if (tab == 0) FloatingActionButton(onClick = { editCar = null; showCar = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить автомобиль") }
             else if (tab == 1 && selected != null) FloatingActionButton(onClick = { showExpense = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить расход") }
         }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp)) {
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp).then(if (tab == 2) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("AUTOLEDGER", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
