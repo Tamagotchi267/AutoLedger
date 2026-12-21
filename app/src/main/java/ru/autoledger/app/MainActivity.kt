@@ -246,7 +246,17 @@ class MainActivity : ComponentActivity() {
                             val result = runCatching {
                                 withContext(Dispatchers.IO) {
                                     context.contentResolver.openInputStream(uri)?.use { input ->
-                                        val bytes = input.readBytes()
+                                        val buffer = java.io.ByteArrayOutputStream()
+                                        val chunk = ByteArray(8192)
+                                        var totalBytes = 0
+                                        while (true) {
+                                            val count = input.read(chunk)
+                                            if (count < 0) break
+                                            totalBytes += count
+                                            require(totalBytes <= 100 * 1024 * 1024) { "Размер резервной копии превышает 100 МБ" }
+                                            buffer.write(chunk, 0, count)
+                                        }
+                                        val bytes = buffer.toByteArray()
                                         if (bytes.size >= 2 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()) {
                                             ReceiptBackupArchive.import(context, db, bytes.inputStream())
                                         } else {
