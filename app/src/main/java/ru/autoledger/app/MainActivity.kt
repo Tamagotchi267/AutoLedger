@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import ru.autoledger.app.data.*
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Calendar
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -129,12 +130,19 @@ class MainActivity : ComponentActivity() {
                             SummaryCard("Стоимость владения на 1 км", if (totalDistance > 0) money(eligible.sumOf { it.amount } / totalDistance) else "Недостаточно данных", "По пробегу ${distances.size} из ${cars.size} авто")
                             Spacer(Modifier.height(8.dp))
                             SummaryCard("Расходы на 1 км без топлива", if (totalDistance > 0) money(eligibleWithoutFuel.sumOf { it.amount } / totalDistance) else "Недостаточно данных", "Учитываются отмеченные расходы, кроме заправок")
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(18.dp))
+                            Text("ТОПЛИВО ПО АВТОМОБИЛЯМ", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(8.dp))
+                            cars.forEach { car ->
+                                FuelAnalyticsCard(car, expensesByCar[car.id].orEmpty())
+                                Spacer(Modifier.height(10.dp))
+                            }
+                            Text("РАСХОДЫ ПО КАТЕГОРИЯМ", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
                             all.groupBy { it.type }.toList().sortedBy { it.first }.forEach { (type, list) ->
                                 SummaryCard(type, money(list.sumOf { it.amount }), "${list.size} операций • нажми, чтобы открыть", onClick = { categoryDetail = type })
                                 Spacer(Modifier.height(8.dp))
                             }
-                            Text("Километраж рассчитан по положительным последовательным показаниям одометра. Автомобили без достаточных данных не включаются.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
+                            Text("Расход топлива рассчитывается только между последовательными заправками до полного бака с корректными показаниями одометра. Это исключает приблизительные оценки по неполным заправкам.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
                         }
                     }
                 }
@@ -213,6 +221,72 @@ class MainActivity : ComponentActivity() {
 @Composable private fun ExpenseCard(e: Expense, onClick: () -> Unit, onDelete: () -> Unit) { Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { onClick() }) { Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(e.title, color = Color.White, fontWeight = FontWeight.SemiBold); Text("${e.type} • ${SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(e.date))}", color = Muted, fontSize = 12.sp); if (e.mileage > 0) Text("${e.mileage} км", color = Muted, fontSize = 12.sp) }; Column(horizontalAlignment = Alignment.End) { Text(money(e.amount), color = Accent, fontWeight = FontWeight.Bold); IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, "Удалить", tint = Muted) } } } } }
 @Composable private fun EmptyState(title: String, subtitle: String) { Column(Modifier.fillMaxWidth().padding(top = 55.dp), horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Default.DirectionsCar, null, tint = Muted, modifier = Modifier.size(54.dp)); Spacer(Modifier.height(14.dp)); Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(6.dp)); Text(subtitle, color = Muted, fontSize = 13.sp) } }
 
+@Composable private fun FuelAnalyticsCard(car: Car, expenses: List<Expense>) {
+    val fuel = expenses.filter { it.type == "Заправка" && it.liters > 0.0 && it.amount >= 0.0 }
+    val fullFills = fuel.filter { it.fullTank && it.mileage > 0 }.sortedBy { it.date }
+    val validIntervals = fullFills.zipWithNext().mapNotNull { (start, end) ->
+        val distance = end.mileage - start.mileage
+        if (distance <= 0 || end.date <= start.date) null
+        else {
+            val fills = fuel.filter { it.date > start.date && it.date <= end.date }
+            val liters = fills.sumOf { it.liters }
+            val cost = fills.sumOf { it.amount }
+            if (liters <= 0.0) null else Triple(distance, liters, cost)
+        }
+    }
+    val totalKm = validIntervals.sumOf { it.first }
+    val totalLiters = validIntervals.sumOf { it.second }
+    val totalCost = validIntervals.sumOf { it.third }
+    val average = if (totalKm > 0) totalLiters * 100.0 / totalKm else null
+    val costPer100 = if (totalKm > 0) totalCost * 100.0 / totalKm else null
+    val monthGroups = fuel.groupBy {
+        val calendar = Calendar.getInstance().apply { timeInMillis = it.date }
+        calendar.get(Calendar.YEAR) * 100 + calendar.get(Calendar.MONTH)
+    }.toList().sortedByDescending { it.first }.take(6).sortedBy { it.first }
+    val maxMonthCost = monthGroups.maxOfOrNull { group -> group.second.sumOf { it.amount } }?.coerceAtLeast(1.0) ?: 1.0
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(car.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text("Заправки: ${fuel.size} • потрачено: ${money(fuel.sumOf { it.amount })}", color = Muted, fontSize = 12.sp)
+            if (average != null && costPer100 != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Средний расход", color = Muted, fontSize = 11.sp)
+                        Text(String.format(Locale("ru", "RU"), "%.1f л/100 км", average), color = Accent, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Топливо на 100 км", color = Muted, fontSize = 11.sp)
+                        Text(money(costPer100), color = Accent, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text("Учтено ${totalKm} км и ${String.format(Locale("ru"), "%.1f", totalLiters)} л • ${validIntervals.size} интервалов между полными баками", color = Muted, fontSize = 11.sp)
+            } else {
+                Text("Для расчёта среднего расхода отметь минимум две заправки как «до полного бака» и укажи пробег при каждой.", color = Muted, fontSize = 12.sp)
+            }
+            if (monthGroups.isNotEmpty()) {
+                Divider(color = Color(0xFF343B46))
+                Text("Расходы на топливо по месяцам", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                monthGroups.forEach { (month, entries) ->
+                    val calendar = Calendar.getInstance().apply {
+                        set(Calendar.YEAR, month / 100)
+                        set(Calendar.MONTH, month % 100)
+                        set(Calendar.DAY_OF_MONTH, 1)
+                    }
+                    val label = SimpleDateFormat("LLLL yyyy", Locale("ru")).format(calendar.time).replaceFirstChar { it.uppercase(Locale("ru")) }
+                    val amount = entries.sumOf { it.amount }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, color = Muted, fontSize = 11.sp, modifier = Modifier.width(92.dp))
+                        Column(Modifier.weight(1f)) {
+                            LinearProgressIndicator(progress = (amount / maxMonthCost).toFloat().coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth(), color = Accent, trackColor = Color(0xFF343B46))
+                        }
+                        Text(money(amount), color = Color.White, fontSize = 11.sp, modifier = Modifier.width(78.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun CarDialog(car: Car?, onDismiss: () -> Unit, onSave: (Car) -> Unit) {
     var brand by remember(car) { mutableStateOf(car?.brand ?: "") }; var model by remember(car) { mutableStateOf(car?.model ?: "") }; var year by remember(car) { mutableStateOf((car?.year ?: 2020).toString()) }; var plate by remember(car) { mutableStateOf(car?.plate ?: "") }; var vin by remember(car) { mutableStateOf(car?.vin ?: "") }; var fuel by remember(car) { mutableStateOf(car?.fuel ?: "Бензин") }; var mileage by remember(car) { mutableStateOf((car?.mileage ?: 0).toString()) }
@@ -227,6 +301,7 @@ class MainActivity : ComponentActivity() {
     var amount by remember { mutableStateOf("") }
     var mileage by remember { mutableStateOf("") }
     var liters by remember { mutableStateOf("") }
+    var fullTank by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf("") }
     var includeInCostPerKm by remember { mutableStateOf(true) }
     LaunchedEffect(type) { includeInCostPerKm = type != "Штраф" && type != "Покупка автомобиля" }
@@ -246,7 +321,13 @@ class MainActivity : ComponentActivity() {
                 else Field(if (type == "ТО" || type == "Ремонт") "Какая работа выполнена?" else "Название / описание", title) { title = it }
                 Field("Сумма, ₽", amount, KeyboardType.Decimal) { amount = it }
                 Field("Пробег, км", mileage, KeyboardType.Number) { mileage = it }
-                if (type == "Заправка") Field("Литры", liters, KeyboardType.Decimal) { liters = it }
+                if (type == "Заправка") {
+                    Field("Литры", liters, KeyboardType.Decimal) { liters = it }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = fullTank, onCheckedChange = { fullTank = it })
+                        Text("Заправка до полного бака", color = Color.White, fontSize = 13.sp)
+                    }
+                }
                 Field("Дополнительно", details) { details = it }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = includeInCostPerKm, onCheckedChange = { includeInCostPerKm = it })
@@ -266,7 +347,8 @@ class MainActivity : ComponentActivity() {
                         carId = carId, type = type, title = expenseTitle, amount = sum,
                         mileage = mileage.toIntOrNull() ?: 0, details = details,
                         liters = liters.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        includeInCostPerKm = includeInCostPerKm
+                        includeInCostPerKm = includeInCostPerKm,
+                        fullTank = type == "Заправка" && fullTank
                     ))
                 }
             }) { Text("Сохранить") }
@@ -310,6 +392,7 @@ class MainActivity : ComponentActivity() {
                 Text("Сумма: ${money(expense.amount)}", color = Accent, fontWeight = FontWeight.Bold)
                 if (expense.mileage > 0) Text("Пробег: ${expense.mileage} км", color = Muted)
                 if (expense.liters > 0) Text("Объём: ${String.format(Locale("ru"), "%.2f", expense.liters)} л", color = Muted)
+                if (expense.type == "Заправка") Text(if (expense.fullTank) "Заправка до полного бака" else "Частичная заправка", color = if (expense.fullTank) Accent else Muted)
                 if (expense.details.isNotBlank()) Text("Дополнительно: ${expense.details}", color = Muted)
                 Text(if (expense.includeInCostPerKm) "Учитывается в стоимости километра" else "Не учитывается в стоимости километра", color = if (expense.includeInCostPerKm) Accent else Muted)
             }
