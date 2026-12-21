@@ -3,19 +3,14 @@ package ru.autoledger.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.QueryStats
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,182 +18,110 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.room.Room
-import ru.autoledger.app.data.AppDatabase
-import ru.autoledger.app.data.Expense
-import kotlinx.coroutines.launch
-import java.text.NumberFormat
+import ru.autoledger.app.data.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Bg = Color(0xFF0B0D12)
-private val Surface = Color(0xFF151922)
-private val Surface2 = Color(0xFF1D2330)
-private val Accent = Color(0xFFB7F36B)
-private val Muted = Color(0xFF929AAA)
-private val White = Color(0xFFF4F6FA)
+private val Bg = Color(0xFF101318)
+private val Surface = Color(0xFF1B2028)
+private val Accent = Color(0xFF72D6B0)
+private val Muted = Color(0xFF9AA5B4)
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val dao = AppDatabase.get(this).expenseDao()
-        setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Accent, onPrimary = Bg, background = Bg, surface = Surface, onSurface = White)) {
-                AutoLedgerApp(dao)
-            }
-        }
-    }
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); val db = AppDatabase(this); setContent { AutoLedgerApp(db) } }
 }
 
-@Composable
-private fun AutoLedgerApp(dao: ru.autoledger.app.data.ExpenseDao) {
-    val expenses by dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
-    var tab by remember { mutableIntStateOf(0) }
-    var showAdd by remember { mutableStateOf(false) }
-    val total = expenses.sumOf { it.amount }
-    val monthStart = remember { java.util.Calendar.getInstance().apply { set(java.util.Calendar.DAY_OF_MONTH, 1); set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis }
-    val monthTotal = expenses.filter { it.dateMillis >= monthStart }.sumOf { it.amount }
-
-    Scaffold(containerColor = Bg, bottomBar = {
-        NavigationBar(containerColor = Surface, contentColor = Muted) {
-            NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Home, null) }, label = { Text("Обзор") })
-            NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.ReceiptLong, null) }, label = { Text("История") })
-            NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.QueryStats, null) }, label = { Text("Аналитика") })
-        }
-    }, floatingActionButton = {
-        FloatingActionButton(onClick = { showAdd = true }, containerColor = Accent, contentColor = Bg, shape = CircleShape) { Icon(Icons.Default.Add, "Добавить расход") }
-    }) { padding ->
-        when (tab) {
-            0 -> Dashboard(expenses, total, monthTotal, Modifier.padding(padding))
-            1 -> History(expenses, dao, Modifier.padding(padding))
-            else -> Analytics(expenses, total, monthTotal, Modifier.padding(padding))
-        }
-    }
-    if (showAdd) AddExpenseDialog(onDismiss = { showAdd = false }, onSave = { expense ->
-        // Insert is launched by the caller's coroutine scope supplied below.
-        pendingInsert(expense, dao)
-        showAdd = false
-    })
-}
-
-@Composable
-private fun Dashboard(expenses: List<Expense>, total: Double, monthTotal: Double, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxSize().background(Bg).padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(24.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("AUTOLEDGER", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text("Твои расходы под контролем", color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable fun AutoLedgerApp(db: AppDatabase) {
+    var cars by remember { mutableStateOf(db.cars()) }
+    var selected by remember { mutableStateOf<Long?>(null) }
+    var expenses by remember { mutableStateOf(emptyList<Expense>()) }
+    var showCar by remember { mutableStateOf(false) }
+    var editCar by remember { mutableStateOf<Car?>(null) }
+    var showExpense by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(0) }
+    fun refresh() { cars = db.cars(); selected = selected?.takeIf { id -> cars.any { it.id == id } } ?: cars.firstOrNull()?.id; expenses = selected?.let { db.expenses(it) } ?: emptyList() }
+    LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(selected) { expenses = selected?.let { db.expenses(it) } ?: emptyList() }
+    MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Surface, onSurface = Color.White)) {
+        Scaffold(containerColor = Bg, bottomBar = {
+            NavigationBar(containerColor = Surface) {
+                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.DirectionsCar, null) }, label = { Text("Автомобили") })
+                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.ReceiptLong, null) }, label = { Text("Расходы") })
+                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.Analytics, null) }, label = { Text("Статистика") })
             }
-            Box(Modifier.size(44.dp).background(Surface2, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Default.DirectionsCar, null, tint = Accent) }
-        }
-        Spacer(Modifier.height(22.dp))
-        Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp)) {
-                Text("РАСХОДЫ В ЭТОМ МЕСЯЦЕ", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                Spacer(Modifier.height(8.dp))
-                Text(money(monthTotal), color = White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(18.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Metric("Всего учтено", money(total))
-                    Metric("Операций", expenses.size.toString())
+        }, floatingActionButton = {
+            if (tab == 0) FloatingActionButton(onClick = { editCar = null; showCar = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить автомобиль") }
+            else if (tab == 1 && selected != null) FloatingActionButton(onClick = { showExpense = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить расход") }
+        }) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp)) {
+                Text("AUTOLEDGER", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
+                Text(when(tab) { 0 -> "Мои автомобили"; 1 -> "История расходов"; else -> "Аналитика" }, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
+                when (tab) {
+                    0 -> {
+                        if (cars.isEmpty()) EmptyState("Пока нет автомобилей", "Нажми +, чтобы добавить первый автомобиль")
+                        else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) { items(cars, key = { it.id }) { car -> CarCard(car, selected == car.id, { selected = car.id; tab = 1 }, { editCar = car; showCar = true }, { db.deleteCar(car.id); refresh() }) } }
+                    }
+                    1 -> {
+                        if (cars.isEmpty()) EmptyState("Сначала добавь автомобиль", "Перейди во вкладку «Автомобили» и нажми +")
+                        else {
+                            var expanded by remember { mutableStateOf(false) }
+                            ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
+                                OutlinedTextField(value = cars.firstOrNull { it.id == selected }?.title ?: "Выбери автомобиль", onValueChange = {}, readOnly = true, label = { Text("Автомобиль") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                                ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) { cars.forEach { car -> DropdownMenuItem(text = { Text(car.title) }, onClick = { selected = car.id; expanded = false }) } }
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            val total = expenses.sumOf { it.amount }
+                            SummaryCard("Всего расходов", money(total), "${expenses.size} операций")
+                            Spacer(Modifier.height(12.dp))
+                            if (expenses.isEmpty()) EmptyState("Расходов пока нет", "Нажми +, чтобы добавить первую операцию")
+                            else LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) { items(expenses, key = { it.id }) { e -> ExpenseCard(e) { db.deleteExpense(e.id); refresh() } } }
+                        }
+                    }
+                    else -> {
+                        if (cars.isEmpty()) EmptyState("Нет данных для анализа", "Добавь автомобиль и начни записывать расходы")
+                        else {
+                            val all = cars.flatMap { db.expenses(it.id) }
+                            SummaryCard("Все расходы", money(all.sumOf { it.amount }), "По ${cars.size} автомобилям")
+                            Spacer(Modifier.height(12.dp))
+                            all.groupBy { it.type }.forEach { (type, list) -> SummaryCard(type, money(list.sumOf { it.amount }), "${list.size} операций") ; Spacer(Modifier.height(8.dp)) }
+                            Text("Данные сохраняются на этом устройстве.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
+                        }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(24.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Последние операции", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("${expenses.size} записей", color = Muted, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(10.dp))
-        if (expenses.isEmpty()) EmptyState() else LazyColumn(contentPadding = PaddingValues(bottom = 90.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            items(expenses.take(5), key = { it.id }) { ExpenseRow(it) }
-        }
+        if (showCar) CarDialog(editCar, { showCar = false }, { car -> db.saveCar(car); showCar = false; refresh() })
+        if (showExpense && selected != null) ExpenseDialog(selected!!, { showExpense = false }, { expense -> db.saveExpense(expense); showExpense = false; refresh() })
     }
 }
 
-@Composable
-private fun History(expenses: List<Expense>, dao: ru.autoledger.app.data.ExpenseDao, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxSize().background(Bg).padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(26.dp)); Text("История", color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text("Все расходы на автомобиль", color = Muted)
-        Spacer(Modifier.height(18.dp))
-        if (expenses.isEmpty()) EmptyState() else LazyColumn(contentPadding = PaddingValues(bottom = 90.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            items(expenses, key = { it.id }) { expense ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { ExpenseRow(expense) }
-                    Text("Удалить", color = Color(0xFFFF7777), modifier = Modifier.clickable { pendingDelete(expense.id, dao) }.padding(start = 8.dp))
-                }
-            }
+@Composable private fun CarCard(car: Car, selected: Boolean, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().clickable { onOpen() }) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.DirectionsCar, null, tint = Accent, modifier = Modifier.size(30.dp)); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(car.title, fontWeight = FontWeight.Bold, fontSize = 18.sp); Text("${car.year} • ${car.fuel}", color = Muted, fontSize = 13.sp) }; if (selected) Icon(Icons.Default.CheckCircle, null, tint = Accent) }
+            Spacer(Modifier.height(12.dp)); Text("Пробег: ${car.mileage} км", color = Color.White); if (car.plate.isNotBlank()) Text("Госномер: ${car.plate}", color = Muted, fontSize = 13.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onClick = onEdit) { Text("Изменить") }; TextButton(onClick = onDelete) { Text("Удалить", color = Color(0xFFFF8585)) } }
         }
     }
 }
+@Composable private fun SummaryCard(title: String, value: String, sub: String) { Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) { Text(title, color = Muted, fontSize = 13.sp); Text(value, color = Accent, fontSize = 25.sp, fontWeight = FontWeight.Bold); Text(sub, color = Muted, fontSize = 12.sp) } } }
+@Composable private fun ExpenseCard(e: Expense, onDelete: () -> Unit) { Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(e.title, color = Color.White, fontWeight = FontWeight.SemiBold); Text("${e.type} • ${SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(e.date))}", color = Muted, fontSize = 12.sp); if (e.mileage > 0) Text("${e.mileage} км", color = Muted, fontSize = 12.sp) }; Column(horizontalAlignment = Alignment.End) { Text(money(e.amount), color = Accent, fontWeight = FontWeight.Bold); IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, "Удалить", tint = Muted) } } } } }
+@Composable private fun EmptyState(title: String, subtitle: String) { Column(Modifier.fillMaxWidth().padding(top = 55.dp), horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Default.DirectionsCar, null, tint = Muted, modifier = Modifier.size(54.dp)); Spacer(Modifier.height(14.dp)); Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(6.dp)); Text(subtitle, color = Muted, fontSize = 13.sp) } }
 
-@Composable
-private fun Analytics(expenses: List<Expense>, total: Double, monthTotal: Double, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxSize().background(Bg).padding(20.dp)) {
-        Spacer(Modifier.height(10.dp)); Text("Аналитика", color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text("Структура расходов", color = Muted)
-        Spacer(Modifier.height(22.dp))
-        MetricCard("За всё время", money(total), "Сумма всех сохранённых операций")
-        Spacer(Modifier.height(12.dp)); MetricCard("За текущий месяц", money(monthTotal), "Расходы с начала месяца")
-        Spacer(Modifier.height(22.dp)); Text("По категориям", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(10.dp))
-        val grouped = expenses.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.amount } }.toList().sortedByDescending { it.second }
-        if (grouped.isEmpty()) Text("Добавь первую операцию — здесь появится статистика.", color = Muted)
-        grouped.forEach { (category, amount) ->
-            Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(category, color = White); Text(money(amount), color = Accent, fontWeight = FontWeight.SemiBold) }
-                Spacer(Modifier.height(6.dp)); LinearProgressIndicator(progress = { if (total > 0) (amount / total).toFloat().coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth().height(5.dp), color = Accent, trackColor = Surface2)
-            }
-        }
-    }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun CarDialog(car: Car?, onDismiss: () -> Unit, onSave: (Car) -> Unit) {
+    var brand by remember(car) { mutableStateOf(car?.brand ?: "") }; var model by remember(car) { mutableStateOf(car?.model ?: "") }; var year by remember(car) { mutableStateOf((car?.year ?: 2020).toString()) }; var plate by remember(car) { mutableStateOf(car?.plate ?: "") }; var vin by remember(car) { mutableStateOf(car?.vin ?: "") }; var fuel by remember(car) { mutableStateOf(car?.fuel ?: "Бензин") }; var mileage by remember(car) { mutableStateOf((car?.mileage ?: 0).toString()) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (car == null) "Новый автомобиль" else "Изменить автомобиль") }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Field("Марка", brand) { brand = it }; Field("Модель", model) { model = it }; Field("Год выпуска", year, KeyboardType.Number) { year = it }; Field("Госномер", plate) { plate = it }; Field("VIN", vin) { vin = it }; Field("Пробег, км", mileage, KeyboardType.Number) { mileage = it }; var open by remember { mutableStateOf(false) }; ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = !open }) { OutlinedTextField(fuel, {}, readOnly = true, label = { Text("Топливо") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, modifier = Modifier.menuAnchor().fillMaxWidth()); ExposedDropdownMenu(open, { open = false }) { listOf("Бензин","Дизель","Газ","Гибрид","Электро").forEach { DropdownMenuItem(text = { Text(it) }, onClick = { fuel = it; open = false }) } } } } }, confirmButton = { TextButton(onClick = { if (brand.isNotBlank() && model.isNotBlank()) onSave(Car(car?.id ?: 0, brand.trim(), model.trim(), year.toIntOrNull() ?: 2020, plate.trim(), vin.trim(), fuel, mileage.toIntOrNull() ?: 0)) }) { Text("Сохранить") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
 }
-
-@Composable
-private fun Metric(label: String, value: String) { Column { Text(label, color = Muted, fontSize = 12.sp); Text(value, color = White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) } }
-@Composable
-private fun MetricCard(title: String, value: String, subtitle: String) { Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(18.dp)) { Text(title, color = Muted); Text(value, color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold); Text(subtitle, color = Muted, fontSize = 12.sp) } } }
-@Composable
-private fun ExpenseRow(expense: Expense) {
-    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).background(Surface2, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Default.DirectionsCar, null, tint = Accent, modifier = Modifier.size(19.dp)) }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) { Text(expense.title, color = White, fontWeight = FontWeight.SemiBold); Text("${expense.category} · ${date(expense.dateMillis)}", color = Muted, fontSize = 11.sp) }
-            Text(money(expense.amount), color = Accent, fontWeight = FontWeight.Bold)
-        }
-    }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun ExpenseDialog(carId: Long, onDismiss: () -> Unit, onSave: (Expense) -> Unit) {
+    val types = listOf("Заправка","ТО","Ремонт","Страховка","Мойка","Парковка","Шины","Налог","Другое")
+    var type by remember { mutableStateOf(types[0]) }; var title by remember { mutableStateOf("") }; var amount by remember { mutableStateOf("") }; var mileage by remember { mutableStateOf("") }; var liters by remember { mutableStateOf("") }; var details by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Новый расход") }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { var open by remember { mutableStateOf(false) }; ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = !open }) { OutlinedTextField(type, {}, readOnly = true, label = { Text("Категория") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, modifier = Modifier.menuAnchor().fillMaxWidth()); ExposedDropdownMenu(open, { open = false }) { types.forEach { DropdownMenuItem(text = { Text(it) }, onClick = { type = it; open = false }) } } }; Field("Название / описание", title) { title = it }; Field("Сумма, ₽", amount, KeyboardType.Decimal) { amount = it }; Field("Пробег, км", mileage, KeyboardType.Number) { mileage = it }; if (type == "Заправка") Field("Литры", liters, KeyboardType.Decimal) { liters = it }; Field("Дополнительно", details) { details = it } } }, confirmButton = { TextButton(onClick = { val sum = amount.replace(',', '.').toDoubleOrNull(); if (title.isNotBlank() && sum != null && sum >= 0) onSave(Expense(carId = carId, type = type, title = title.trim(), amount = sum, mileage = mileage.toIntOrNull() ?: 0, details = details, liters = liters.replace(',', '.').toDoubleOrNull() ?: 0.0)) }) { Text("Сохранить") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
 }
-@Composable
-private fun EmptyState() { Column(Modifier.fillMaxWidth().padding(top = 35.dp), horizontalAlignment = Alignment.CenterHorizontally) { Box(Modifier.size(62.dp).background(Surface, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Default.ReceiptLong, null, tint = Accent, modifier = Modifier.size(27.dp)) }; Spacer(Modifier.height(12.dp)); Text("Пока нет расходов", color = White, fontWeight = FontWeight.SemiBold); Text("Нажми +, чтобы добавить первую запись", color = Muted, fontSize = 12.sp) } }
-
-@Composable
-private fun AddExpenseDialog(onDismiss: () -> Unit, onSave: (Expense) -> Unit) {
-    var title by remember { mutableStateOf("") }; var amount by remember { mutableStateOf("") }; var odometer by remember { mutableStateOf("") }; var category by remember { mutableStateOf("Топливо") }; var note by remember { mutableStateOf("") }
-    val categories = listOf("Топливо", "Обслуживание", "Ремонт", "Страховка", "Мойка", "Парковка", "Налоги", "Другое")
-    AlertDialog(onDismissRequest = onDismiss, containerColor = Surface, title = { Text("Новый расход", color = White, fontWeight = FontWeight.Bold) }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(title, { title = it }, label = { Text("Название") }, placeholder = { Text("Например, АИ-95") }, singleLine = true)
-            OutlinedTextField(amount, { amount = it }, label = { Text("Сумма, ₽") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-            OutlinedTextField(odometer, { odometer = it }, label = { Text("Пробег, км (необязательно)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-            var expanded by remember { mutableStateOf(false) }
-            Box { OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) { Text(category, color = White) }; DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) { categories.forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = { category = item; expanded = false }) } } }
-            OutlinedTextField(note, { note = it }, label = { Text("Комментарий (необязательно)") }, minLines = 1, maxLines = 2)
-        }
-    }, confirmButton = { TextButton(onClick = { val parsed = amount.replace(',', '.').toDoubleOrNull(); if (title.isNotBlank() && parsed != null && parsed > 0) onSave(Expense(title = title.trim(), category = category, amount = parsed, odometer = odometer.toIntOrNull() ?: 0, note = note.trim())) }, enabled = title.isNotBlank() && (amount.replace(',', '.').toDoubleOrNull() ?: 0.0) > 0) { Text("Сохранить", color = Accent) } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена", color = Muted) } })
-}
-
-private fun money(value: Double): String = NumberFormat.getNumberInstance(Locale("ru", "RU")).apply { maximumFractionDigits = 0 }.format(value) + " ₽"
-private fun date(value: Long): String = SimpleDateFormat("d MMM", Locale("ru")).format(Date(value))
-
-// A small process-wide scope keeps DAO writes independent of composable recomposition.
-private val writeScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
-private fun pendingInsert(expense: Expense, dao: ru.autoledger.app.data.ExpenseDao) { writeScope.launch { dao.insert(expense) } }
-private fun pendingDelete(id: Long, dao: ru.autoledger.app.data.ExpenseDao) { writeScope.launch { dao.delete(id) } }
+@Composable private fun Field(label: String, value: String, keyboard: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) { OutlinedTextField(value, onChange, label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = keyboard), modifier = Modifier.fillMaxWidth()) }
+private fun money(v: Double): String = String.format(Locale("ru", "RU"), "%,.0f ₽", v)
