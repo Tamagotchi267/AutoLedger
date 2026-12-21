@@ -31,7 +31,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db",
         val v = android.content.ContentValues().apply { put("brand",car.brand); put("model",car.model); put("year",car.year); put("plate",car.plate); put("vin",car.vin); put("fuel",car.fuel); put("mileage",car.mileage) }
         if (car.id == 0L) writableDatabase.insert("cars", null, v) else writableDatabase.update("cars", v, "id=?", arrayOf(car.id.toString()))
     }
-    fun deleteCar(id: Long) { writableDatabase.delete("expenses", "carId=?", arrayOf(id.toString())); writableDatabase.delete("cars", "id=?", arrayOf(id.toString())) }
+    fun deleteCar(id: Long) { writableDatabase.delete("maintenance_reminders", "carId=?", arrayOf(id.toString())); writableDatabase.delete("expenses", "carId=?", arrayOf(id.toString())); writableDatabase.delete("cars", "id=?", arrayOf(id.toString())) }
     fun expenses(carId: Long): List<Expense> {
         val result = mutableListOf<Expense>()
         readableDatabase.rawQuery("SELECT id,carId,type,title,amount,date,mileage,details,liters,includeInCostPerKm,fullTank FROM expenses WHERE carId=? ORDER BY date DESC,id DESC", arrayOf(carId.toString())).use { c ->
