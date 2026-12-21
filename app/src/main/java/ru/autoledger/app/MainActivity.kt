@@ -698,7 +698,7 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
                     }
                 }
                 OutlinedButton(onClick = { receiptPicker.launch("image/*") }, enabled = !receiptLoading, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.DocumentScanner, contentDescription = null)
+                    Icon(Icons.Default.ReceiptLong, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(if (receiptPath.isBlank()) "Сфотографировать / выбрать чек" else "Заменить фото чека")
                 }
