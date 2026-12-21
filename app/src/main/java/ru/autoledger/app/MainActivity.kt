@@ -745,7 +745,7 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
                         date = parsedDate, mileage = odometer, details = details,
                         liters = volume,
                         includeInCostPerKm = includeInCostPerKm,
-                        fullTank = type == "Заправка" && fullTank
+                        fullTank = type == "Заправка" && fullTank, receiptPath = receiptPath
                     ))
                 } else {
                     validationError = when {
@@ -799,6 +799,7 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
                 if (expense.liters > 0) Text("Объём: ${String.format(Locale("ru"), "%.2f", expense.liters)} л", color = Muted)
                 if (expense.type == "Заправка") Text(if (expense.fullTank) "Заправка до полного бака" else "Частичная заправка", color = if (expense.fullTank) Accent else Muted)
                 if (expense.details.isNotBlank()) Text("Дополнительно: ${expense.details}", color = Muted)
+                if (expense.receiptPath.isNotBlank()) Text("Фото чека прикреплено", color = Accent)
                 Text(if (expense.includeInCostPerKm) "Учитывается в стоимости километра" else "Не учитывается в стоимости километра", color = if (expense.includeInCostPerKm) Accent else Muted)
             }
         },
