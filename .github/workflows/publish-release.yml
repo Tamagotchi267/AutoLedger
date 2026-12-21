@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate inputs and source build
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           VERSION: ${{ inputs.version }}
           RUN_ID: ${{ inputs.artifact_run_id }}
         run: |
@@ -48,7 +48,7 @@ jobs:
           fi
       - name: Download APK artifact
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           RUN_ID: ${{ inputs.artifact_run_id }}
           ARTIFACT_NAME: ${{ inputs.artifact_name }}
           VERSION: ${{ inputs.version }}
@@ -60,7 +60,7 @@ jobs:
           cp "$APK" "release/AutoLedger-$VERSION.apk"
       - name: Publish GitHub Release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
           gh release create "v$VERSION" "release/AutoLedger-$VERSION.apk" \
