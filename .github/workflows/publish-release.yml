@@ -36,8 +36,9 @@ jobs:
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid version"; exit 1; }
           [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid workflow run ID"; exit 1; }
-          RUN_JSON="$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json status,conclusion,workflowName)"
+          RUN_JSON="$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json status,conclusion,workflowName,headSha)"
           echo "$RUN_JSON" | jq -e '.status == "completed" and .conclusion == "success" and .workflowName == "Build AutoLedger APK"' >/dev/null
+          echo "SOURCE_SHA=$(echo "$RUN_JSON" | jq -r '.headSha')" >> "$GITHUB_ENV"
           TAG="v$VERSION"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $TAG already exists; refusing to overwrite it."
@@ -63,6 +64,6 @@ jobs:
           printf '%s\n' "$NOTES" > release-notes.md
           gh release create "v$VERSION" "release/AutoLedger-$VERSION.apk" \
             --repo "$GITHUB_REPOSITORY" \
-            --target main \
+            --target "$SOURCE_SHA" \
             --title "AutoLedger $VERSION" \
             --notes-file release-notes.md
