@@ -36,6 +36,7 @@ jobs:
           RUN_JSON="$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json status,conclusion,workflowName,headSha)"
           echo "$RUN_JSON" | jq -e '.status == "completed" and .conclusion == "success" and .workflowName == "Build AutoLedger APK"' >/dev/null
           SOURCE_SHA="$(echo "$RUN_JSON" | jq -r '.headSha')"
+          git fetch --no-tags --depth=1 origin "$SOURCE_SHA"
           SOURCE_VERSION="$(git show "$SOURCE_SHA:app/build.gradle.kts" | sed -n 's/.*versionName = "\([^"]*\)".*/\1/p')"
           [[ "$SOURCE_VERSION" == "$VERSION" ]] || { echo "Artifact run version $SOURCE_VERSION does not match requested $VERSION"; exit 1; }
           echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
