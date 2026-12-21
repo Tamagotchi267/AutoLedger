@@ -30,7 +30,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-private data class AppRelease(val version: String, val apkUrl: String)
+private data class AppRelease(val version: String, val apkUrl: String, val sha256: String)
 
 @Composable
 fun AppUpdater(checkRequested: Boolean, onRequestConsumed: () -> Unit) {
@@ -61,16 +61,18 @@ fun AppUpdater(checkRequested: Boolean, onRequestConsumed: () -> Unit) {
                     val tag = json.optString("tag_name").removePrefix("v")
                     val assets = json.optJSONArray("assets") ?: error("В релизе нет APK")
                     var apkUrl: String? = null
+                    var expectedSha256: String? = null
                     for (i in 0 until assets.length()) {
                         val asset = assets.getJSONObject(i)
                         if (asset.optString("name").endsWith(".apk", ignoreCase = true)) {
                             apkUrl = asset.optString("browser_download_url")
+                            expectedSha256 = asset.optString("digest").removePrefix("sha256:").takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
                             break
                         }
                     }
                     val url = apkUrl?.takeIf { it.startsWith("https://github.com/") } ?: error("APK в релизе не найден")
                     val installedVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.0.0"
-                    if (compareVersions(tag, installedVersion) > 0) AppRelease(tag, url) else null
+                    if (compareVersions(tag, installedVersion) > 0) AppRelease(tag, url, expectedSha256 ?: error("В релизе отсутствует SHA-256 APK")) else null
                 } finally {
                     connection.disconnect()
                 }
@@ -113,8 +115,8 @@ fun AppUpdater(checkRequested: Boolean, onRequestConsumed: () -> Unit) {
     LaunchedEffect(Unit) { checkForUpdate(manual = false) }
     LaunchedEffect(checkRequested) {
         if (checkRequested) {
-            onRequestConsumed()
             checkForUpdate(manual = true)
+            onRequestConsumed()
         }
     }
 
@@ -155,6 +157,10 @@ fun AppUpdater(checkRequested: Boolean, onRequestConsumed: () -> Unit) {
                                     } finally {
                                         connection.disconnect()
                                     }
+                                    val actualSha256 = java.security.MessageDigest.getInstance("SHA-256")
+                                        .digest(target.readBytes())
+                                        .joinToString("") { "%02x".format(it) }
+                                    if (!actualSha256.equals(release.sha256, ignoreCase = true)) error("Контрольная сумма APK не совпала")
                                     val archive = context.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
                                         ?: error("Файл APK повреждён")
                                     if (archive.packageName != context.packageName) error("Это APK другого приложения")
