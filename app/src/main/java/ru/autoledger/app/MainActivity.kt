@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -30,6 +32,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Calendar
 import java.util.Locale
+import java.text.ParsePosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,7 +57,9 @@ class MainActivity : ComponentActivity() {
     var categoryDetail by remember { mutableStateOf<String?>(null) }
     var expenseDetail by remember { mutableStateOf<Expense?>(null) }
     var tab by remember { mutableStateOf(0) }
-    fun refresh() { cars = db.cars(); selected = selected?.takeIf { id -> cars.any { it.id == id } } ?: cars.firstOrNull()?.id; expenses = selected?.let { db.expenses(it) } ?: emptyList() }
+    var reminders by remember { mutableStateOf(db.reminders()) }
+    var showReminder by remember { mutableStateOf(false) }
+    fun refresh() { cars = db.cars(); selected = selected?.takeIf { id -> cars.any { it.id == id } } ?: cars.firstOrNull()?.id; expenses = selected?.let { db.expenses(it) } ?: emptyList(); reminders = db.reminders() }
     var showBackup by remember { mutableStateOf(false) }
     var pendingBackupUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var backupMessage by remember { mutableStateOf<String?>(null) }
@@ -82,18 +87,20 @@ class MainActivity : ComponentActivity() {
                 NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.DirectionsCar, null) }, label = { Text("Автомобили") })
                 NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.ReceiptLong, null) }, label = { Text("Расходы") })
                 NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.Analytics, null) }, label = { Text("Статистика") })
+                NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.EventNote, null) }, label = { Text("ТО и сроки") })
             }
         }, floatingActionButton = {
             if (tab == 0) FloatingActionButton(onClick = { editCar = null; showCar = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить автомобиль") }
             else if (tab == 1 && selected != null) FloatingActionButton(onClick = { showExpense = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить расход") }
+            else if (tab == 3 && cars.isNotEmpty()) FloatingActionButton(onClick = { showReminder = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить напоминание") }
         }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp).then(if (tab == 2) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp).then(if (tab == 2 || tab == 3) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("AUTOLEDGER", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = { showBackup = true }) { Icon(Icons.Default.Backup, contentDescription = "Резервная копия", tint = Accent) }
                 }
-                Text(when(tab) { 0 -> "Мои автомобили"; 1 -> "История расходов"; else -> "Аналитика" }, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
+                Text(when(tab) { 0 -> "Мои автомобили"; 1 -> "История расходов"; 2 -> "Аналитика"; else -> "ТО и напоминания" }, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
                 when (tab) {
                     0 -> {
                         if (cars.isEmpty()) EmptyState("Пока нет автомобилей", "Нажми +, чтобы добавить первый автомобиль")
@@ -147,9 +154,39 @@ class MainActivity : ComponentActivity() {
                             Text("Расход топлива рассчитывается только между последовательными заправками до полного бака с корректными показаниями одометра. Это исключает приблизительные оценки по неполным заправкам.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
                         }
                     }
+                    3 -> {
+                        if (cars.isEmpty()) EmptyState("Сначала добавь автомобиль", "Напоминания привязываются к конкретной машине")
+                        else {
+                            val activeReminders = reminders.filter { !it.completed }
+                            val completedReminders = reminders.filter { it.completed }
+                            val dueCount = activeReminders.count { reminderIsDue(it, cars.firstOrNull { car -> car.id == it.carId }?.mileage ?: 0) }
+                            SummaryCard("Требуют внимания", dueCount.toString(), "По всем автомобилям")
+                            Spacer(Modifier.height(12.dp))
+                            if (reminders.isEmpty()) EmptyState("Напоминаний пока нет", "Нажми +, чтобы добавить замену масла, страховку или другое обслуживание")
+                            else {
+                                Text("АКТУАЛЬНЫЕ", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(8.dp))
+                                if (activeReminders.isEmpty()) Text("Активных напоминаний нет", color = Muted)
+                                activeReminders.forEach { reminder ->
+                                    val car = cars.firstOrNull { it.id == reminder.carId }
+                                    ReminderCard(reminder, car, reminderIsDue(reminder, car?.mileage ?: 0), onDone = { db.completeReminder(reminder.id); refresh() }, onDelete = { db.deleteReminder(reminder.id); refresh() })
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                                if (completedReminders.isNotEmpty()) {
+                                    Text("ВЫПОЛНЕНО", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
+                                    completedReminders.forEach { reminder ->
+                                        ReminderCard(reminder, cars.firstOrNull { it.id == reminder.carId }, false, onDone = {}, onDelete = { db.deleteReminder(reminder.id); refresh() }, completed = true)
+                                        Spacer(Modifier.height(8.dp))
+                                    }
+                                }
+                            }
+                            Text("Напоминание становится срочным, когда наступает указанная дата или текущий пробег достигает заданного значения. Проверка выполняется при открытии приложения.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
+                        }
+                    }
                 }
             }
         }
+        if (showReminder) ReminderDialog(cars, selected, { showReminder = false }, { reminder -> db.saveReminder(reminder); showReminder = false; refresh() })
         if (showCar) CarDialog(editCar, { showCar = false }, { car -> db.saveCar(car); showCar = false; refresh() })
         if (showExpense && selected != null) ExpenseDialog(selected!!, { showExpense = false }, { expense -> db.saveExpense(expense); showExpense = false; refresh() })
         categoryDetail?.let { type ->
@@ -262,6 +299,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Text("Учтено ${totalKm} км и ${String.format(Locale("ru"), "%.1f", totalLiters)} л • ${validIntervals.size} интервалов между полными баками", color = Muted, fontSize = 11.sp)
+                FuelConsumptionChart(fuelConsumptionPoints(fuel))
             } else {
                 Text("Для расчёта среднего расхода отметь минимум две заправки как «до полного бака» и укажи пробег при каждой.", color = Muted, fontSize = 12.sp)
             }
@@ -286,6 +324,126 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+
+private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean =
+    !reminder.completed && ((reminder.dueDate > 0L && reminder.dueDate <= System.currentTimeMillis()) ||
+        (reminder.dueMileage > 0 && mileage >= reminder.dueMileage))
+
+@Composable private fun ReminderCard(reminder: MaintenanceReminder, car: Car?, due: Boolean, onDone: () -> Unit, onDelete: () -> Unit, completed: Boolean = false) {
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(reminder.title, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (completed) Text("Выполнено", color = Muted, fontSize = 11.sp)
+                else if (due) Text("СРОЧНО", color = Color(0xFFFF8585), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(car?.title ?: "Автомобиль удалён", color = Muted, fontSize = 12.sp)
+            if (reminder.dueDate > 0L) Text("Срок: ${SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(reminder.dueDate))}", color = if (due && reminder.dueDate <= System.currentTimeMillis()) Color(0xFFFF8585) else Muted, fontSize = 12.sp)
+            if (reminder.dueMileage > 0) Text("Пробег: ${reminder.dueMileage} км", color = if (due && (car?.mileage ?: 0) >= reminder.dueMileage) Color(0xFFFF8585) else Muted, fontSize = 12.sp)
+            if (reminder.notes.isNotBlank()) Text(reminder.notes, color = Muted, fontSize = 12.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (!completed) TextButton(onClick = onDone) { Text("Отметить выполненным") }
+                TextButton(onClick = onDelete) { Text("Удалить", color = Color(0xFFFF8585)) }
+            }
+        }
+    }
+}
+
+@Composable private fun ReminderDialog(cars: List<Car>, selectedCarId: Long?, onDismiss: () -> Unit, onSave: (MaintenanceReminder) -> Unit) {
+    var carId by remember { mutableStateOf(selectedCarId ?: cars.first().id) }
+    var title by remember { mutableStateOf("Замена масла") }
+    var dateText by remember { mutableStateOf("") }
+    var mileageText by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Новое напоминание") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                var expanded by remember { mutableStateOf(false) }
+                ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
+                    OutlinedTextField(cars.firstOrNull { it.id == carId }?.title ?: "", {}, readOnly = true, label = { Text("Автомобиль") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                    ExposedDropdownMenu(expanded, { expanded = false }) {
+                        cars.forEach { car -> DropdownMenuItem(text = { Text(car.title) }, onClick = { carId = car.id; expanded = false }) }
+                    }
+                }
+                Field("Что нужно сделать?", title) { title = it }
+                Field("Дата (ДД.ММ.ГГГГ, необязательно)", dateText) { dateText = it }
+                Field("Пробег, км (необязательно)", mileageText, KeyboardType.Number) { mileageText = it }
+                Field("Комментарий", notes) { notes = it }
+                error?.let { Text(it, color = Color(0xFFFF8585), fontSize = 12.sp) }
+                Text("Укажи дату, пробег или оба условия. Напоминание станет срочным при наступлении любого из них.", color = Muted, fontSize = 11.sp)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val parsedDate = if (dateText.isBlank()) 0L else {
+                    val format = SimpleDateFormat("dd.MM.yyyy", Locale("ru")).apply { isLenient = false }
+                    val position = ParsePosition(0)
+                    val parsed = format.parse(dateText.trim(), position)
+                    if (parsed != null && position.index == dateText.trim().length) parsed.time else null
+                }
+                val dueMileage = mileageText.toIntOrNull() ?: 0
+                if (title.isBlank()) error = "Укажи название обслуживания."
+                else if (parsedDate == null) error = "Проверь дату. Формат: ДД.ММ.ГГГГ."
+                else if (dueMileage < 0 || (parsedDate == 0L && dueMileage == 0)) error = "Укажи дату или пробег."
+                else {
+                    error = null
+                    onSave(MaintenanceReminder(carId = carId, title = title.trim(), dueDate = parsedDate, dueMileage = dueMileage, notes = notes.trim()))
+                }
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+}
+
+private data class FuelPoint(val date: Long, val consumption: Double)
+
+private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
+    val fullFills = fuel.filter { it.fullTank && it.liters > 0.0 && it.mileage > 0 }.sortedBy { it.date }
+    return fullFills.zipWithNext().mapNotNull { (start, end) ->
+        val distance = end.mileage - start.mileage
+        if (distance <= 0 || end.date <= start.date) null
+        else {
+            val fills = fuel.filter { it.date > start.date && it.date <= end.date }
+            if (fills.isEmpty() || fills.any { it.liters <= 0.0 }) null
+            else FuelPoint(end.date, fills.sumOf { it.liters } * 100.0 / distance)
+        }
+    }.takeLast(8)
+}
+
+@Composable private fun FuelConsumptionChart(points: List<FuelPoint>) {
+    if (points.size < 2) {
+        Text("График появится после двух и более интервалов между полными заправками.", color = Muted, fontSize = 11.sp)
+        return
+    }
+    val minValue = (points.minOf { it.consumption } - 1.0).coerceAtLeast(0.0)
+    val maxValue = (points.maxOf { it.consumption } + 1.0).coerceAtLeast(minValue + 1.0)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("ДИНАМИКА РАСХОДА, л/100 км", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Canvas(Modifier.fillMaxWidth().height(116.dp)) {
+            val left = 12.dp.toPx()
+            val right = size.width - 12.dp.toPx()
+            val top = 8.dp.toPx()
+            val bottom = size.height - 8.dp.toPx()
+            val xStep = (right - left) / (points.size - 1)
+            val coords = points.mapIndexed { index, point ->
+                val normalized = ((point.consumption - minValue) / (maxValue - minValue)).toFloat().coerceIn(0f, 1f)
+                Offset(left + index * xStep, bottom - normalized * (bottom - top))
+            }
+            drawLine(Color(0xFF46515F), Offset(left, bottom), Offset(right, bottom), strokeWidth = 1.dp.toPx())
+            coords.zipWithNext().forEach { (a, b) -> drawLine(Accent, a, b, strokeWidth = 3.dp.toPx()) }
+            coords.forEach { drawCircle(Accent, radius = 4.dp.toPx(), center = it) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(SimpleDateFormat("dd.MM.yy", Locale("ru")).format(Date(points.first().date)), color = Muted, fontSize = 10.sp)
+            Text(SimpleDateFormat("dd.MM.yy", Locale("ru")).format(Date(points.last().date)), color = Muted, fontSize = 10.sp)
+        }
+        Text("Последнее значение: ${String.format(Locale("ru"), "%.1f", points.last().consumption)} л/100 км", color = Accent, fontSize = 11.sp)
     }
 }
 
