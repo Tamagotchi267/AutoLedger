@@ -32,6 +32,7 @@ object ReceiptBackupArchive {
             if (path.isBlank()) continue
             val file = java.io.File(path)
             if (!file.isFile || !file.canRead()) continue
+            require(file.length() in 1..MAX_ENTRY_BYTES) { "Фотография чека слишком большая или пустая для копии" }
             val bytes = file.readBytes()
             require(bytes.size.toLong() <= MAX_ENTRY_BYTES) { "Фотография чека слишком большая для копии" }
             val entry = "receipts/expense-${expense.getLong("id")}.jpg"
