@@ -10,5 +10,6 @@ data class Expense(
     val mileage: Int = 0,
     val details: String = "",
     val liters: Double = 0.0,
-    val includeInCostPerKm: Boolean = true
+    val includeInCostPerKm: Boolean = true,
+    val fullTank: Boolean = false
 )
