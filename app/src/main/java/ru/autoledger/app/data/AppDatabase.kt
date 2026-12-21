@@ -8,14 +8,16 @@ import org.json.JSONObject
 import java.io.InputStream
 import java.io.OutputStream
 
-class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db", null, 3) {
+class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE cars (id INTEGER PRIMARY KEY AUTOINCREMENT, brand TEXT NOT NULL, model TEXT NOT NULL, year INTEGER NOT NULL, plate TEXT, vin TEXT, fuel TEXT, mileage INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, carId INTEGER NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, amount REAL NOT NULL, date INTEGER NOT NULL, mileage INTEGER NOT NULL DEFAULT 0, details TEXT, liters REAL NOT NULL DEFAULT 0, includeInCostPerKm INTEGER NOT NULL DEFAULT 1, fullTank INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(carId) REFERENCES cars(id) ON DELETE CASCADE)")
+        db.execSQL("CREATE TABLE maintenance_reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, carId INTEGER NOT NULL, title TEXT NOT NULL, dueDate INTEGER NOT NULL DEFAULT 0, dueMileage INTEGER NOT NULL DEFAULT 0, notes TEXT, completed INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(carId) REFERENCES cars(id) ON DELETE CASCADE)")
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE expenses ADD COLUMN includeInCostPerKm INTEGER NOT NULL DEFAULT 1")
         if (oldVersion < 3) db.execSQL("ALTER TABLE expenses ADD COLUMN fullTank INTEGER NOT NULL DEFAULT 0")
+        if (oldVersion < 4) db.execSQL("CREATE TABLE maintenance_reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, carId INTEGER NOT NULL, title TEXT NOT NULL, dueDate INTEGER NOT NULL DEFAULT 0, dueMileage INTEGER NOT NULL DEFAULT 0, notes TEXT, completed INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(carId) REFERENCES cars(id) ON DELETE CASCADE)")
     }
 
     fun cars(): List<Car> {
@@ -43,8 +45,27 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db",
     }
     fun deleteExpense(id: Long) { writableDatabase.delete("expenses", "id=?", arrayOf(id.toString())) }
 
+    fun reminders(): List<MaintenanceReminder> {
+        val result = mutableListOf<MaintenanceReminder>()
+        readableDatabase.rawQuery("SELECT id,carId,title,dueDate,dueMileage,notes,completed FROM maintenance_reminders ORDER BY completed ASC,dueDate ASC,dueMileage ASC,id DESC", null).use { c ->
+            while (c.moveToNext()) result += MaintenanceReminder(c.getLong(0), c.getLong(1), c.getString(2), c.getLong(3), c.getInt(4), c.getString(5) ?: "", c.getInt(6) != 0)
+        }
+        return result
+    }
+    fun saveReminder(reminder: MaintenanceReminder) {
+        val values = android.content.ContentValues().apply {
+            put("carId", reminder.carId); put("title", reminder.title); put("dueDate", reminder.dueDate)
+            put("dueMileage", reminder.dueMileage); put("notes", reminder.notes); put("completed", if (reminder.completed) 1 else 0)
+        }
+        if (reminder.id == 0L) writableDatabase.insert("maintenance_reminders", null, values)
+        else writableDatabase.update("maintenance_reminders", values, "id=?", arrayOf(reminder.id.toString()))
+    }
+    fun completeReminder(id: Long) { writableDatabase.execSQL("UPDATE maintenance_reminders SET completed=1 WHERE id=?", arrayOf(id)) }
+    fun deleteReminder(id: Long) { writableDatabase.delete("maintenance_reminders", "id=?", arrayOf(id.toString())) }
+
+
     fun exportBackup(output: OutputStream) {
-        val root = JSONObject().put("format", "AutoLedgerBackup").put("version", 1).put("createdAt", System.currentTimeMillis())
+        val root = JSONObject().put("format", "AutoLedgerBackup").put("version", 2).put("createdAt", System.currentTimeMillis())
         val carArray = JSONArray()
         val expenseArray = JSONArray()
         cars().forEach { car ->
@@ -53,7 +74,9 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db",
                 expenseArray.put(JSONObject().put("id", expense.id).put("carId", expense.carId).put("type", expense.type).put("title", expense.title).put("amount", expense.amount).put("date", expense.date).put("mileage", expense.mileage).put("details", expense.details).put("liters", expense.liters).put("includeInCostPerKm", expense.includeInCostPerKm).put("fullTank", expense.fullTank))
             }
         }
-        root.put("cars", carArray).put("expenses", expenseArray)
+        val reminderArray = JSONArray()
+        reminders().forEach { reminder -> reminderArray.put(JSONObject().put("id", reminder.id).put("carId", reminder.carId).put("title", reminder.title).put("dueDate", reminder.dueDate).put("dueMileage", reminder.dueMileage).put("notes", reminder.notes).put("completed", reminder.completed)) }
+        root.put("cars", carArray).put("expenses", expenseArray).put("reminders", reminderArray)
         output.write(root.toString(2).toByteArray(Charsets.UTF_8))
         output.flush()
     }
@@ -63,11 +86,14 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db",
         require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { "Размер файла должен быть от 1 байта до 20 МБ" }
         val root = JSONObject(String(bytes, Charsets.UTF_8))
         require(root.getString("format") == "AutoLedgerBackup") { "Это не резервная копия AutoLedger" }
-        require(root.getInt("version") == 1) { "Версия резервной копии не поддерживается" }
+        val backupVersion = root.getInt("version")
+        require(backupVersion in 1..2) { "Версия резервной копии не поддерживается" }
         val carArray = root.getJSONArray("cars")
         val expenseArray = root.getJSONArray("expenses")
+        val reminderArray = root.optJSONArray("reminders") ?: JSONArray()
         val carIds = mutableSetOf<Long>()
         val expenseIds = mutableSetOf<Long>()
+        val reminderIds = mutableSetOf<Long>()
         for (i in 0 until carArray.length()) {
             val car = carArray.getJSONObject(i)
             require(car.getLong("id") > 0 && carIds.add(car.getLong("id"))) { "Некорректные или повторяющиеся ID автомобилей" }
@@ -79,9 +105,16 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db",
             require(carIds.contains(expense.getLong("carId"))) { "Расход ссылается на отсутствующий автомобиль" }
             require(expense.getDouble("amount") >= 0 && expense.optDouble("liters", 0.0) >= 0) { "В копии найдена некорректная сумма или объём" }
         }
+        for (i in 0 until reminderArray.length()) {
+            val reminder = reminderArray.getJSONObject(i)
+            require(reminder.getLong("id") > 0 && reminderIds.add(reminder.getLong("id"))) { "Некорректные или повторяющиеся ID напоминаний" }
+            require(carIds.contains(reminder.getLong("carId")) && reminder.getString("title").isNotBlank()) { "Напоминание ссылается на отсутствующий автомобиль или не имеет названия" }
+            require(reminder.optLong("dueDate", 0L) >= 0 && reminder.optInt("dueMileage", 0) >= 0) { "Некорректный срок напоминания" }
+        }
         val db = writableDatabase
         db.beginTransaction()
         try {
+            db.delete("maintenance_reminders", null, null)
             db.delete("expenses", null, null)
             db.delete("cars", null, null)
             for (i in 0 until carArray.length()) {
@@ -103,6 +136,15 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db",
                 }
                 db.insertOrThrow("expenses", null, values)
             }
+            for (i in 0 until reminderArray.length()) {
+                val reminder = reminderArray.getJSONObject(i)
+                val values = android.content.ContentValues().apply {
+                    put("id", reminder.getLong("id")); put("carId", reminder.getLong("carId")); put("title", reminder.getString("title"))
+                    put("dueDate", reminder.optLong("dueDate", 0L)); put("dueMileage", reminder.optInt("dueMileage", 0))
+                    put("notes", reminder.optString("notes", "")); put("completed", if (reminder.optBoolean("completed", false)) 1 else 0)
+                }
+                db.insertOrThrow("maintenance_reminders", null, values)
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -110,3 +152,14 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db",
     }
 
 }
+
+
+data class MaintenanceReminder(
+    val id: Long = 0,
+    val carId: Long,
+    val title: String,
+    val dueDate: Long = 0L,
+    val dueMileage: Int = 0,
+    val notes: String = "",
+    val completed: Boolean = false
+)
