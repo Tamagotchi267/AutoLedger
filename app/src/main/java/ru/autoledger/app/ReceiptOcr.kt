@@ -44,12 +44,11 @@ object ReceiptOcr {
                 "Не удалось запустить русскую модель распознавания"
             }
             api.setImage(bitmap)
-            val text = api.utF8Text.orEmpty()
+            val text = api.getUTF8Text().orEmpty()
             require(text.isNotBlank()) { "На фото не удалось распознать текст. Попробуй более чёткий снимок." }
             return saved.absolutePath to parse(text)
         } finally {
-            api.clear()
-            api.end()
+            api.recycle()
             bitmap.recycle()
         }
     }
