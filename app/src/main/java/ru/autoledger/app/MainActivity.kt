@@ -457,8 +457,10 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
     val maxCategory = (categories.maxOfOrNull { it.second } ?: 0.0).coerceAtLeast(1.0)
     val palette = listOf(Accent, Color(0xFF5DADE2), Color(0xFFE6A15C), Color(0xFFB77ACB), Color(0xFF91BD70), Color(0xFFE0CF62))
     val distance = cars.sumOf { car -> reliableDistance(car, expensesByCar[car.id].orEmpty())?.coerceAtLeast(0) ?: 0 }
-    val included = current.filter { it.includeInCostPerKm }
-    val costPerKm = if (distance > 0) included.sumOf { it.amount } / distance else null
+    val includedLifetime = expenses.filter { it.includeInCostPerKm }
+    val lifetimeIncludedTotal = includedLifetime.sumOf { it.amount }
+    val purchaseTotal = cars.sumOf { it.purchasePrice.coerceAtLeast(0.0) }
+    val costPerKm = if (distance > 0) lifetimeIncludedTotal / distance else null
     val monthlyBuckets = (periodMonths - 1 downTo 0).map { offset ->
         val from = (monthStart.clone() as Calendar).apply { add(Calendar.MONTH, -offset) }
         val to = (from.clone() as Calendar).apply { add(Calendar.MONTH, 1) }
@@ -523,7 +525,8 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
                 }
             }
         }
-        SummaryCard("Средняя стоимость владения на 1 км", costPerKm?.let { money(it) } ?: "Недостаточно данных", "По отмеченным расходам; подтверждённый пробег: " + distance + " км")
+        SummaryCard("Стоимость покупки автомобилей", money(purchaseTotal), "${cars.count { it.purchasePrice > 0.0 }} из ${cars.size} автомобилей с указанной ценой покупки")
+        SummaryCard("Учтённые расходы на 1 км", costPerKm?.let { money(it) } ?: "Недостаточно данных", "За всю историю • ${money(lifetimeIncludedTotal)} учтённых расходов • подтверждённый пробег: $distance км")
         val fuel = current.filter { it.type == "Заправка" }
         SummaryCard("Топливо за период", money(fuel.sumOf { it.amount }), fuel.size.toString() + " заправок • " + String.format(Locale("ru"), "%.1f", fuel.sumOf { it.liters }) + " л")
         cars.forEach { car ->
