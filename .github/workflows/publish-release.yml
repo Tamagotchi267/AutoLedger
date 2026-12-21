@@ -58,9 +58,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
-          printf '%s\n' "$NOTES" > release-notes.md
           gh release create "v$VERSION" "release/AutoLedger-$VERSION.apk" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$SOURCE_SHA" \
             --title "AutoLedger $VERSION" \
-            --notes-file release-notes.md
+            --notes-file "docs/releases/v$VERSION.md"
