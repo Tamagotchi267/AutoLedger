@@ -55,53 +55,75 @@ object ReceiptOcr {
 
     private fun parse(raw: String): ReceiptScanResult {
         val normalized = raw.replace('Ё', 'Е').replace('ё', 'е')
-        val lines = normalized.lines().map { it.trim() }.filter { it.isNotBlank() }
-        val dateRegex = Regex("""(?<!\\d)(\\d{1,2})[./-](\\d{1,2})[./-](\\d{2,4})(?!\\d)""")
+        val lines = normalized.lines().map { it.trim().replace(Regex("""\s+"""), " ") }.filter { it.isNotBlank() }
+
+        val dateRegex = Regex("""(?<!\d)(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})(?!\d)""")
         val date = dateRegex.find(normalized)?.let { match ->
             val day = match.groupValues[1].padStart(2, '0')
             val month = match.groupValues[2].padStart(2, '0')
             var year = match.groupValues[3]
             if (year.length == 2) year = if (year.toInt() >= 70) "19$year" else "20$year"
-            runCatching { SimpleDateFormat("dd.MM.yyyy", Locale("ru")).apply { isLenient = false }.parse("$day.$month.$year")?.time }.getOrNull()
+            runCatching {
+                SimpleDateFormat("dd.MM.yyyy", Locale("ru")).apply { isLenient = false }
+                    .parse("$day.$month.$year")?.time
+            }.getOrNull()
         }
 
-        fun numbers(line: String): List<Double> = Regex("""\\d[\\d\\s]*(?:[.,]\\d{1,3})?""")
-            .findAll(line).mapNotNull { it.value.replace(" ", "").replace(',', '.').toDoubleOrNull() }.toList()
+        // Keep decimal precision: fuel receipts commonly print quantity as 21.240.
+        fun tokens(line: String): List<String> =
+            Regex("""(?<!\d)\d+(?:[.,]\d{1,3})?(?!\d)""").findAll(line).map { it.value }.toList()
 
-        val amountLine = lines.firstOrNull { line ->
+        fun number(token: String): Double? = token.replace(',', '.').toDoubleOrNull()
+        fun numbers(line: String): List<Double> = tokens(line).mapNotNull(::number)
+
+        val totalLine = lines.firstOrNull { line ->
             val l = line.lowercase()
-            (listOf("итого", "к оплате", "сумма", "всего", "total", "оплачено").any { it in l }) &&
+            listOf("итого", "к оплате", "всего", "total", "итог").any { it in l } &&
                 numbers(line).isNotEmpty()
         }
-        val amount = amountLine?.let { numbers(it).lastOrNull() }
+        val amount = totalLine?.let { numbers(it).lastOrNull() }
             ?: lines.asReversed().firstNotNullOfOrNull { line ->
                 val l = line.lowercase()
                 if ((l.contains("руб") || l.contains("р.")) && numbers(line).isNotEmpty()) numbers(line).last() else null
             }
 
-        val fuelLine = lines.firstOrNull { line ->
+        val fuelItemLine = lines.firstOrNull { line ->
             val l = line.lowercase()
-            (l.contains("литр") || Regex("""\\bл\\.?\\b""").containsMatchIn(l) ||
-                Regex("""\\d+[.,]\\d{2,3}\\s*л""").containsMatchIn(l)) &&
-                numbers(line).any { it in 0.5..200.0 }
-        }
-        val liters = fuelLine?.let { line ->
-            val matches = numbers(line).filter { it in 0.5..200.0 }
-            matches.firstOrNull()
+            listOf("оплата топлива", "топливо", "бензин", "дизель", "аи-92", "аи-95", "аи-98").any { it in l }
         }
 
-        val looksFuel = normalized.lowercase().let { text ->
-            listOf("азс", "бензин", "дизель", "аи-92", "аи-95", "аи-98", "топливо", "литр", "заправ").any { it in text }
-        } || liters != null
+        // On item rows the usual order is unit price, quantity, VAT, line total.
+        // Select the last plausible decimal quantity before the total, not the unit price.
+        val itemLiters = fuelItemLine?.let { line ->
+            tokens(line).mapNotNull(::number).filter { it in 0.5..200.0 && it % 1.0 != 0.0 }.lastOrNull()
+        }
+        val quantityLine = lines.firstOrNull { line ->
+            val l = line.lowercase()
+            (l.contains("колич") || l.contains("объем") || l.contains("объём") || l.contains("литр")) &&
+                numbers(line).any { it in 0.5..200.0 }
+        }
+        val quantityLiters = quantityLine?.let { line ->
+            numbers(line).lastOrNull { it in 0.5..200.0 }
+        }
+        val explicitLiters = lines.firstNotNullOfOrNull { line ->
+            val match = Regex("""(\d{1,3}(?:[.,]\d{1,3})?)\s*(?:л|литр)""", RegexOption.IGNORE_CASE).find(line)
+            match?.groupValues?.get(1)?.let(::number)?.takeIf { it in 0.5..200.0 }
+        }
+        val liters = explicitLiters ?: quantityLiters ?: itemLiters
+
+        val lower = normalized.lowercase()
+        val looksFuel = listOf("азс", "бензин", "дизель", "аи-92", "аи-95", "аи-98", "топливо", "литр", "заправ").any { it in lower } || liters != null
         val station = lines.firstOrNull { line ->
             val l = line.lowercase()
             listOf("лукойл", "газпром", "роснефть", "тнк", "татнефть", "shell", "bp", "нефтьмагистраль").any { it in l }
-        }
+        }?.let { it.take(100) }
+
         val serviceLines = lines.filter { line ->
             val l = line.lowercase()
             listOf("замена", "диагност", "ремонт", "обслужив", "масл", "фильтр", "колод", "шиномонтаж", "работ").any { it in l } &&
                 numbers(line).isEmpty()
         }
+
         return ReceiptScanResult(
             text = normalized,
             dateMillis = date,
