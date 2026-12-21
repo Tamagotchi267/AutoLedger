@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
     var editCar by remember { mutableStateOf<Car?>(null) }
     var showExpense by remember { mutableStateOf(false) }
     var expenseToEdit by remember { mutableStateOf<Expense?>(null) }
+    var newExpenseType by remember { mutableStateOf("Заправка") }
     var categoryDetail by remember { mutableStateOf<String?>(null) }
     var expenseDetail by remember { mutableStateOf<Expense?>(null) }
     var tab by remember { mutableStateOf(0) }
@@ -106,7 +107,7 @@ class MainActivity : ComponentActivity() {
             }
         }, floatingActionButton = {
             if (tab == 0) FloatingActionButton(onClick = { editCar = null; showCar = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить автомобиль") }
-            else if (tab == 1 && selected != null) FloatingActionButton(onClick = { expenseToEdit = null; showExpense = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить расход") }
+            else if (tab == 1 && selected != null) FloatingActionButton(onClick = { expenseToEdit = null; newExpenseType = "Заправка"; showExpense = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить расход") }
             else if (tab == 3 && cars.isNotEmpty()) FloatingActionButton(onClick = { showReminder = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить напоминание") }
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp).then(if (tab == 2 || tab == 3) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
@@ -173,6 +174,36 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             Text("Напоминание становится срочным, когда наступает указанная дата или текущий пробег достигает заданного значения. Проверка выполняется при открытии приложения.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
+                            Spacer(Modifier.height(18.dp))
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("ИСТОРИЯ ОБСЛУЖИВАНИЯ", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    if (selected == null || cars.none { it.id == selected }) selected = cars.firstOrNull()?.id
+                                    expenseToEdit = null
+                                    newExpenseType = "ТО"
+                                    showExpense = true
+                                }) { Icon(Icons.Default.Add, null); Text("Добавить") }
+                            }
+                            val serviceHistory = cars.flatMap { car ->
+                                db.expenses(car.id).filter { it.type == "ТО" || it.type == "Ремонт" }.map { expense -> car to expense }
+                            }.sortedByDescending { it.second.date }
+                            if (serviceHistory.isEmpty()) {
+                                Text("Здесь будут записи о техническом обслуживании и ремонтах. Добавляй работы с датой, пробегом, стоимостью и комментарием.", color = Muted, fontSize = 12.sp)
+                            } else {
+                                serviceHistory.forEach { (car, expense) ->
+                                    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { expenseDetail = expense }) {
+                                        Row(Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Text(expense.title, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                                Text("${car.title} • ${expense.type}", color = Muted, fontSize = 11.sp)
+                                                Text("${SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(expense.date))}${if (expense.mileage > 0) " • ${expense.mileage} км" else ""}", color = Muted, fontSize = 11.sp)
+                                            }
+                                            Text(money(expense.amount), color = Accent, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    Spacer(Modifier.height(7.dp))
+                                }
+                            }
                         }
                     }
                 }
@@ -180,7 +211,7 @@ class MainActivity : ComponentActivity() {
         }
         if (showReminder) ReminderDialog(cars, selected, reminderToEdit, { showReminder = false; reminderToEdit = null }, { reminder -> db.saveReminder(reminder); if (reminder.id > 0) context.getSharedPreferences("reminder_notifications", android.content.Context.MODE_PRIVATE).edit().remove("reminder_${reminder.id}").apply(); ReminderNotificationWorker.schedule(context); showReminder = false; reminderToEdit = null; refresh() })
         if (showCar) CarDialog(editCar, { showCar = false }, { car -> db.saveCar(car); showCar = false; refresh() })
-        if (showExpense && (expenseToEdit != null || selected != null)) ExpenseDialog(expenseToEdit?.carId ?: selected!!, expenseToEdit, { showExpense = false; expenseToEdit = null }, { expense -> db.saveExpense(expense); showExpense = false; expenseToEdit = null; refresh() })
+        if (showExpense && (expenseToEdit != null || selected != null)) ExpenseDialog(expenseToEdit?.carId ?: selected!!, expenseToEdit, newExpenseType, { showExpense = false; expenseToEdit = null }, { expense -> db.saveExpense(expense); showExpense = false; expenseToEdit = null; refresh() })
         categoryDetail?.let { type ->
             val itemsForCategory = cars.flatMap { db.expenses(it.id) }.filter { it.type == type }.sortedByDescending { it.date }
             CategoryExpensesDialog(type, itemsForCategory, { categoryDetail = null }, { expenseDetail = it })
@@ -550,9 +581,9 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
     AlertDialog(onDismissRequest = onDismiss, title = { Text(if (car == null) "Новый автомобиль" else "Изменить автомобиль") }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Field("Марка", brand) { brand = it }; Field("Модель", model) { model = it }; Field("Год выпуска", year, KeyboardType.Number) { year = it }; Field("Госномер", plate) { plate = it }; Field("VIN", vin) { vin = it }; Field("Пробег, км", mileage, KeyboardType.Number) { mileage = it }; var open by remember { mutableStateOf(false) }; ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = !open }) { OutlinedTextField(fuel, {}, readOnly = true, label = { Text("Топливо") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, modifier = Modifier.menuAnchor().fillMaxWidth()); ExposedDropdownMenu(open, { open = false }) { listOf("Бензин","Дизель","Газ","Гибрид","Электро").forEach { DropdownMenuItem(text = { Text(it) }, onClick = { fuel = it; open = false }) } } } } }, confirmButton = { TextButton(onClick = { if (brand.isNotBlank() && model.isNotBlank()) onSave(Car(car?.id ?: 0, brand.trim(), model.trim(), year.toIntOrNull() ?: 2020, plate.trim(), vin.trim(), fuel, mileage.toIntOrNull() ?: 0)) }) { Text("Сохранить") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
 }
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun ExpenseDialog(carId: Long, expense: Expense?, onDismiss: () -> Unit, onSave: (Expense) -> Unit) {
+@Composable private fun ExpenseDialog(carId: Long, expense: Expense?, initialType: String, onDismiss: () -> Unit, onSave: (Expense) -> Unit) {
     val types = listOf("Заправка","ТО","Ремонт","Страховка","Мойка","Парковка","Шины","Налог","Штраф","Покупка автомобиля","Другое")
-    var type by remember(expense) { mutableStateOf(expense?.type ?: types[0]) }
+    var type by remember(expense, initialType) { mutableStateOf(expense?.type ?: initialType) }
     var title by remember(expense) { mutableStateOf(if (expense?.type == "Заправка") "" else expense?.title ?: "") }
     var station by remember(expense) { mutableStateOf(expense?.title?.removePrefix("Заправка — ")?.takeIf { expense.type == "Заправка" && it != "Заправка" } ?: "") }
     var amount by remember(expense) { mutableStateOf(expense?.amount?.toString() ?: "") }
