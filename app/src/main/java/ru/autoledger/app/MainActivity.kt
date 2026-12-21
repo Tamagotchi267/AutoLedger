@@ -224,8 +224,8 @@ class MainActivity : ComponentActivity() {
 @Composable private fun EmptyState(title: String, subtitle: String) { Column(Modifier.fillMaxWidth().padding(top = 55.dp), horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Default.DirectionsCar, null, tint = Muted, modifier = Modifier.size(54.dp)); Spacer(Modifier.height(14.dp)); Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(6.dp)); Text(subtitle, color = Muted, fontSize = 13.sp) } }
 
 @Composable private fun FuelAnalyticsCard(car: Car, expenses: List<Expense>) {
-    val fuel = expenses.filter { it.type == "Заправка" && it.liters > 0.0 && it.amount >= 0.0 }
-    val fullFills = fuel.filter { it.fullTank && it.mileage > 0 }.sortedBy { it.date }
+    val fuel = expenses.filter { it.type == "Заправка" }
+    val fullFills = fuel.filter { it.fullTank && it.liters > 0.0 && it.mileage > 0 }.sortedBy { it.date }
     val validIntervals = fullFills.zipWithNext().mapNotNull { (start, end) ->
         val distance = end.mileage - start.mileage
         if (distance <= 0 || end.date <= start.date) null
@@ -233,7 +233,7 @@ class MainActivity : ComponentActivity() {
             val fills = fuel.filter { it.date > start.date && it.date <= end.date }
             val liters = fills.sumOf { it.liters }
             val cost = fills.sumOf { it.amount }
-            if (liters <= 0.0) null else Triple(distance, liters, cost)
+            if (fills.isEmpty() || fills.any { it.liters <= 0.0 } || liters <= 0.0) null else Triple(distance, liters, cost)
         }
     }
     val totalKm = validIntervals.sumOf { it.first }
