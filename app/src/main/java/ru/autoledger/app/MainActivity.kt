@@ -75,11 +75,11 @@ class MainActivity : ComponentActivity() {
     val context = LocalContext.current
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val scope = rememberCoroutineScope()
-    val createBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    val createBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) scope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { db.exportBackup(it) }
+                    context.contentResolver.openOutputStream(uri)?.use { ReceiptBackupArchive.export(context, db, it) }
                         ?: error("Не удалось создать файл")
                 }
             }
@@ -219,16 +219,16 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { showBackup = false },
                 title = { Text("Резервная копия") },
-                text = { Text("Сохрани автомобили, расходы и напоминания в файл или восстанови данные из ранее созданной копии. Восстановление заменит текущие данные.") },
+                text = { Text("Сохрани автомобили, расходы, напоминания и фотографии чеков в ZIP-архив. Также можно восстановить старую JSON-копию. Восстановление заменит текущие данные.") },
                 confirmButton = {
                     TextButton(onClick = {
                         showBackup = false
-                        createBackup.launch("AutoLedger-backup-${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}.json")
+                        createBackup.launch("AutoLedger-backup-${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}.zip")
                     }) { Text("Сохранить копию") }
                 },
                 dismissButton = {
                     Row {
-                        TextButton(onClick = { showBackup = false; chooseBackup.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { Text("Восстановить") }
+                        TextButton(onClick = { showBackup = false; chooseBackup.launch(arrayOf("application/zip", "application/json", "text/*", "application/octet-stream")) }) { Text("Восстановить") }
                         TextButton(onClick = { showBackup = false }) { Text("Закрыть") }
                     }
                 }
@@ -238,14 +238,21 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { pendingBackupUri = null },
                 title = { Text("Восстановить данные?") },
-                text = { Text("Текущие автомобили и расходы будут заменены данными из выбранной копии. Перед продолжением убедись, что текущие данные сохранены.") },
+                text = { Text("Текущие автомобили, расходы и напоминания будут заменены данными из выбранной копии. Фотографии чеков из ZIP-архива также будут восстановлены. Перед продолжением убедись, что текущие данные сохранены.") },
                 confirmButton = {
                     TextButton(onClick = {
                         pendingBackupUri = null
                         scope.launch {
                             val result = runCatching {
                                 withContext(Dispatchers.IO) {
-                                    context.contentResolver.openInputStream(uri)?.use { db.importBackup(it) }
+                                    context.contentResolver.openInputStream(uri)?.use { input ->
+                                        val bytes = input.readBytes()
+                                        if (bytes.size >= 2 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()) {
+                                            ReceiptBackupArchive.import(context, db, bytes.inputStream())
+                                        } else {
+                                            db.importBackup(bytes.inputStream())
+                                        }
+                                    }
                                         ?: error("Не удалось открыть файл")
                                 }
                             }
