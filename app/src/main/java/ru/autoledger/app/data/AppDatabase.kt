@@ -73,7 +73,10 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db",
             val nextDate = if (reminder.dueDate > 0L && reminder.intervalMonths > 0) {
                 java.util.Calendar.getInstance().apply { timeInMillis = reminder.dueDate; add(java.util.Calendar.MONTH, reminder.intervalMonths) }.timeInMillis
             } else reminder.dueDate
-            val nextMileage = if (reminder.dueMileage > 0 && reminder.intervalKm > 0) reminder.dueMileage + reminder.intervalKm else reminder.dueMileage
+            val currentMileage = cars().firstOrNull { it.id == reminder.carId }?.mileage ?: 0
+            val latestRecordedMileage = expenses(reminder.carId).maxOfOrNull { it.mileage } ?: 0
+            val mileageBase = maxOf(reminder.dueMileage, currentMileage, latestRecordedMileage)
+            val nextMileage = if (reminder.intervalKm > 0) mileageBase + reminder.intervalKm else reminder.dueMileage
             db.execSQL("UPDATE maintenance_reminders SET dueDate=?, dueMileage=?, completed=0 WHERE id=?", arrayOf(nextDate, nextMileage, id))
         } else db.execSQL("UPDATE maintenance_reminders SET completed=1 WHERE id=?", arrayOf(id))
     }
