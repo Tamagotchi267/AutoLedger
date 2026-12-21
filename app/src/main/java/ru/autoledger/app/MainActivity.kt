@@ -190,7 +190,7 @@ class MainActivity : ComponentActivity() {
                                 if (completedReminders.isNotEmpty()) {
                                     Text("ВЫПОЛНЕНО", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
                                     completedReminders.forEach { reminder ->
-                                        ReminderCard(reminder, cars.firstOrNull { it.id == reminder.carId }, false, onDone = {}, onDelete = { db.deleteReminder(reminder.id); refresh() }, completed = true)
+                                        ReminderCard(reminder, cars.firstOrNull { it.id == reminder.carId }, false, onEdit = {}, onDone = {}, onDelete = { db.deleteReminder(reminder.id); refresh() }, completed = true)
                                         Spacer(Modifier.height(8.dp))
                                     }
                                 }
@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity() {
             val itemsForCategory = cars.flatMap { db.expenses(it.id) }.filter { it.type == type }.sortedByDescending { it.date }
             CategoryExpensesDialog(type, itemsForCategory, { categoryDetail = null }, { expenseDetail = it })
         }
-        expenseDetail?.let { expense -> ExpenseDetailsDialog(expense, { expenseDetail = null }, { expenseToEdit = expense; showExpense = true; expenseDetail = null }) }
+        expenseDetail?.let { expense -> ExpenseDetailsDialog(expense, { expenseDetail = null }, { expenseToEdit = expense; showExpense = true; expenseDetail = null; categoryDetail = null }) }
         if (showBackup) {
             AlertDialog(
                 onDismissRequest = { showBackup = false },
@@ -478,6 +478,7 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
     var title by remember(expense) { mutableStateOf(if (expense?.type == "Заправка") "" else expense?.title ?: "") }
     var station by remember(expense) { mutableStateOf(expense?.title?.removePrefix("Заправка — ")?.takeIf { expense.type == "Заправка" && it != "Заправка" } ?: "") }
     var amount by remember(expense) { mutableStateOf(expense?.amount?.toString() ?: "") }
+    var dateText by remember(expense) { mutableStateOf(SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(expense?.date ?: System.currentTimeMillis()))) }
     var mileage by remember(expense) { mutableStateOf(expense?.mileage?.takeIf { it > 0 }?.toString() ?: "") }
     var liters by remember(expense) { mutableStateOf(expense?.liters?.takeIf { it > 0.0 }?.toString() ?: "") }
     var fullTank by remember(expense) { mutableStateOf(expense?.fullTank ?: false) }
@@ -498,6 +499,7 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
                 }
                 if (type == "Заправка") Field("АЗС (необязательно)", station) { station = it }
                 else Field(if (type == "ТО" || type == "Ремонт") "Какая работа выполнена?" else "Название / описание", title) { title = it }
+                Field("Дата (ДД.ММ.ГГГГ)", dateText) { dateText = it }
                 Field("Сумма, ₽", amount, KeyboardType.Decimal) { amount = it }
                 Field("Пробег, км", mileage, KeyboardType.Number) { mileage = it }
                 if (type == "Заправка") {
@@ -518,18 +520,21 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
         confirmButton = {
             TextButton(onClick = {
                 val sum = amount.replace(',', '.').toDoubleOrNull()
+                val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale("ru")).apply { isLenient = false }
+                val datePosition = ParsePosition(0)
+                val parsedDate = dateFormat.parse(dateText.trim(), datePosition)?.time?.takeIf { datePosition.index == dateText.trim().length }
                 val volume = liters.replace(',', '.').toDoubleOrNull() ?: 0.0
                 val odometer = mileage.toIntOrNull() ?: 0
                 val validTitle = type == "Заправка" || title.isNotBlank()
                 val validFuel = type != "Заправка" || (volume > 0.0 && odometer > 0)
-                if (validTitle && sum != null && sum >= 0 && validFuel) {
+                if (validTitle && sum != null && sum >= 0 && validFuel && parsedDate != null) {
                     validationError = null
                     val expenseTitle = if (type == "Заправка") {
                         if (station.isBlank()) "Заправка" else "Заправка — ${station.trim()}"
                     } else title.trim()
                     onSave(Expense(
                         id = expense?.id ?: 0L, carId = carId, type = type, title = expenseTitle, amount = sum,
-                        date = expense?.date ?: System.currentTimeMillis(), mileage = odometer, details = details,
+                        date = parsedDate, mileage = odometer, details = details,
                         liters = volume,
                         includeInCostPerKm = includeInCostPerKm,
                         fullTank = type == "Заправка" && fullTank
@@ -537,6 +542,7 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
                 } else {
                     validationError = when {
                         sum == null || sum < 0 -> "Укажи корректную сумму."
+                        parsedDate == null -> "Проверь дату. Формат: ДД.ММ.ГГГГ."
                         !validTitle -> "Укажи название расхода."
                         !validFuel -> "Для заправки укажи количество литров и текущий пробег."
                         else -> "Проверь введённые данные."
