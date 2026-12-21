@@ -3,6 +3,8 @@ package ru.autoledger.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -24,6 +27,9 @@ import ru.autoledger.app.data.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Bg = Color(0xFF101318)
 private val Surface = Color(0xFF1B2028)
@@ -46,6 +52,25 @@ class MainActivity : ComponentActivity() {
     var expenseDetail by remember { mutableStateOf<Expense?>(null) }
     var tab by remember { mutableStateOf(0) }
     fun refresh() { cars = db.cars(); selected = selected?.takeIf { id -> cars.any { it.id == id } } ?: cars.firstOrNull()?.id; expenses = selected?.let { db.expenses(it) } ?: emptyList() }
+    var showBackup by remember { mutableStateOf(false) }
+    var pendingBackupUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var backupMessage by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val createBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { db.exportBackup(it) }
+                        ?: error("Не удалось создать файл")
+                }
+            }
+            backupMessage = if (result.isSuccess) "Резервная копия сохранена." else "Не удалось создать копию: ${result.exceptionOrNull()?.message ?: "ошибка"}"
+        }
+    }
+    val chooseBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) pendingBackupUri = uri
+    }
     LaunchedEffect(Unit) { refresh() }
     LaunchedEffect(selected) { expenses = selected?.let { db.expenses(it) } ?: emptyList() }
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Surface, onSurface = Color.White)) {
@@ -60,7 +85,11 @@ class MainActivity : ComponentActivity() {
             else if (tab == 1 && selected != null) FloatingActionButton(onClick = { showExpense = true }, containerColor = Accent, contentColor = Bg) { Icon(Icons.Default.Add, "Добавить расход") }
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp)) {
-                Text("AUTOLEDGER", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("AUTOLEDGER", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { showBackup = true }) { Icon(Icons.Default.Backup, contentDescription = "Резервная копия", tint = Accent) }
+                }
                 Text(when(tab) { 0 -> "Мои автомобили"; 1 -> "История расходов"; else -> "Аналитика" }, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
                 when (tab) {
                     0 -> {
@@ -118,6 +147,56 @@ class MainActivity : ComponentActivity() {
             CategoryExpensesDialog(type, itemsForCategory, { categoryDetail = null }, { expenseDetail = it })
         }
         expenseDetail?.let { expense -> ExpenseDetailsDialog(expense, { expenseDetail = null }) }
+        if (showBackup) {
+            AlertDialog(
+                onDismissRequest = { showBackup = false },
+                title = { Text("Резервная копия") },
+                text = { Text("Сохрани все автомобили и расходы в файл или восстанови данные из ранее созданной копии. Восстановление заменит текущие данные.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showBackup = false
+                        createBackup.launch("AutoLedger-backup-${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}.json")
+                    }) { Text("Сохранить копию") }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = { showBackup = false; chooseBackup.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }) { Text("Восстановить") }
+                        TextButton(onClick = { showBackup = false }) { Text("Закрыть") }
+                    }
+                }
+            )
+        }
+        pendingBackupUri?.let { uri ->
+            AlertDialog(
+                onDismissRequest = { pendingBackupUri = null },
+                title = { Text("Восстановить данные?") },
+                text = { Text("Текущие автомобили и расходы будут заменены данными из выбранной копии. Перед продолжением убедись, что текущие данные сохранены.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingBackupUri = null
+                        scope.launch {
+                            val result = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    context.contentResolver.openInputStream(uri)?.use { db.importBackup(it) }
+                                        ?: error("Не удалось открыть файл")
+                                }
+                            }
+                            if (result.isSuccess) {
+                                refresh()
+                                tab = 0
+                                backupMessage = "Данные успешно восстановлены."
+                            } else {
+                                backupMessage = "Восстановление не выполнено: ${result.exceptionOrNull()?.message ?: "неизвестная ошибка"}"
+                            }
+                        }
+                    }) { Text("Восстановить") }
+                },
+                dismissButton = { TextButton(onClick = { pendingBackupUri = null }) { Text("Отмена") } }
+            )
+        }
+        backupMessage?.let { message ->
+            AlertDialog(onDismissRequest = { backupMessage = null }, title = { Text("AutoLedger") }, text = { Text(message) }, confirmButton = { TextButton(onClick = { backupMessage = null }) { Text("ОК") } })
+        }
     }
 }
 
