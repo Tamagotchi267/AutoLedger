@@ -176,7 +176,7 @@ class MainActivity : ComponentActivity() {
                             Text("Напоминание становится срочным, когда наступает указанная дата или текущий пробег достигает заданного значения. Проверка выполняется при открытии приложения.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
                             Spacer(Modifier.height(18.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("ИСТОРИЯ ОБСЛУЖИВАНИЯ", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text("ОБЩАЯ ИСТОРИЯ ОПЕРАЦИЙ", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                 TextButton(onClick = {
                                     if (selected == null || cars.none { it.id == selected }) selected = cars.firstOrNull()?.id
                                     expenseToEdit = null
@@ -184,11 +184,9 @@ class MainActivity : ComponentActivity() {
                                     showExpense = true
                                 }) { Icon(Icons.Default.Add, null); Text("Добавить") }
                             }
-                            val serviceHistory = cars.flatMap { car ->
-                                db.expenses(car.id).filter { it.type == "ТО" || it.type == "Ремонт" }.map { expense -> car to expense }
-                            }.sortedByDescending { it.second.date }
+                            val serviceHistory = cars.flatMap { car -> db.expenses(car.id).map { expense -> car to expense } }.sortedByDescending { it.second.date }
                             if (serviceHistory.isEmpty()) {
-                                Text("Здесь будут записи о техническом обслуживании и ремонтах. Добавляй работы с датой, пробегом, стоимостью и комментарием.", color = Muted, fontSize = 12.sp)
+                                Text("Здесь будут заправки, расходы, ТО и ремонты. Добавляй операции в разделе «Расходы».", color = Muted, fontSize = 12.sp)
                             } else {
                                 serviceHistory.forEach { (car, expense) ->
                                     Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { expenseDetail = expense }) {
@@ -275,7 +273,7 @@ class MainActivity : ComponentActivity() {
     Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().clickable { onOpen() }) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.DirectionsCar, null, tint = Accent, modifier = Modifier.size(30.dp)); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(car.title, fontWeight = FontWeight.Bold, fontSize = 18.sp); Text("${car.year} • ${car.fuel}", color = Muted, fontSize = 13.sp) }; if (selected) Icon(Icons.Default.CheckCircle, null, tint = Accent) }
-            Spacer(Modifier.height(12.dp)); Text("Пробег: ${car.mileage} км", color = Color.White); if (car.plate.isNotBlank()) Text("Госномер: ${car.plate}", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(12.dp)); Text("Пробег: ${car.mileage} км", color = Color.White); if (car.plate.isNotBlank()) Text("Госномер: ${car.plate}", color = Muted, fontSize = 13.sp); if (car.purchasePrice > 0.0) Text("Покупка: ${money(car.purchasePrice)}${if (car.purchaseDate > 0L) " • ${SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(car.purchaseDate))}" else ""}", color = Muted, fontSize = 12.sp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onClick = onEdit) { Text("Изменить") }; TextButton(onClick = onDelete) { Text("Удалить", color = Color(0xFFFF8585)) } }
         }
     }
@@ -367,6 +365,7 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
             Text(car?.title ?: "Автомобиль удалён", color = Muted, fontSize = 12.sp)
             if (reminder.dueDate > 0L) Text("Срок: ${SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(reminder.dueDate))}", color = if (due && reminder.dueDate <= System.currentTimeMillis()) Color(0xFFFF8585) else Muted, fontSize = 12.sp)
             if (reminder.dueMileage > 0) Text("Пробег: ${reminder.dueMileage} км", color = if (due && (car?.mileage ?: 0) >= reminder.dueMileage) Color(0xFFFF8585) else Muted, fontSize = 12.sp)
+            if (reminder.intervalMonths > 0 || reminder.intervalKm > 0) Text("Повтор: ${listOfNotNull(reminder.intervalMonths.takeIf { it > 0 }?.let { "каждые $it мес." }, reminder.intervalKm.takeIf { it > 0 }?.let { "каждые $it км" }).joinToString(" • ")}", color = Accent, fontSize = 11.sp)
             if (reminder.notes.isNotBlank()) Text(reminder.notes, color = Muted, fontSize = 12.sp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 if (!completed) {
@@ -385,13 +384,15 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
     var title by remember(reminder) { mutableStateOf(reminder?.title ?: "Замена масла") }
     var dateText by remember(reminder) { mutableStateOf(if (reminder != null && reminder.dueDate > 0L) SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(reminder.dueDate)) else "") }
     var mileageText by remember(reminder) { mutableStateOf(reminder?.dueMileage?.takeIf { it > 0 }?.toString() ?: "") }
+    var intervalMonthsText by remember(reminder) { mutableStateOf(reminder?.intervalMonths?.takeIf { it > 0 }?.toString() ?: "") }
+    var intervalKmText by remember(reminder) { mutableStateOf(reminder?.intervalKm?.takeIf { it > 0 }?.toString() ?: "") }
     var notes by remember(reminder) { mutableStateOf(reminder?.notes ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (reminder == null) "Новое напоминание" else "Изменить напоминание") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 var expanded by remember { mutableStateOf(false) }
                 ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
                     OutlinedTextField(cars.firstOrNull { it.id == carId }?.title ?: "", {}, readOnly = true, label = { Text("Автомобиль") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor().fillMaxWidth())
@@ -400,11 +401,15 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
                     }
                 }
                 Field("Что нужно сделать?", title) { title = it }
-                Field("Дата (ДД.ММ.ГГГГ, необязательно)", dateText) { dateText = it }
-                Field("Пробег, км (необязательно)", mileageText, KeyboardType.Number) { mileageText = it }
+                Field("Ближайшая дата (ДД.ММ.ГГГГ)", dateText) { dateText = it }
+                Field("Ближайший пробег, км", mileageText, KeyboardType.Number) { mileageText = it }
+                Divider(color = Muted.copy(alpha = 0.25f))
+                Text("ПОВТОРЯТЬ ПОСЛЕ ВЫПОЛНЕНИЯ", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Field("Каждые N месяцев (необязательно)", intervalMonthsText, KeyboardType.Number) { intervalMonthsText = it }
+                Field("Каждые N километров (необязательно)", intervalKmText, KeyboardType.Number) { intervalKmText = it }
                 Field("Комментарий", notes) { notes = it }
                 error?.let { Text(it, color = Color(0xFFFF8585), fontSize = 12.sp) }
-                Text("Укажи дату, пробег или оба условия. Напоминание станет срочным при наступлении любого из них.", color = Muted, fontSize = 11.sp)
+                Text("После отметки «Выполнено» следующий срок автоматически сдвинется на заданный интервал. Оставь оба интервала пустыми для одноразового напоминания.", color = Muted, fontSize = 11.sp)
             }
         },
         confirmButton = {
@@ -416,19 +421,19 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
                     if (parsed != null && position.index == dateText.trim().length) parsed.time else null
                 }
                 val dueMileage = mileageText.toIntOrNull() ?: 0
+                val intervalMonths = intervalMonthsText.toIntOrNull() ?: 0
+                val intervalKm = intervalKmText.toIntOrNull() ?: 0
                 if (title.isBlank()) error = "Укажи название обслуживания."
                 else if (parsedDate == null) error = "Проверь дату. Формат: ДД.ММ.ГГГГ."
-                else if (dueMileage < 0 || (parsedDate == 0L && dueMileage == 0)) error = "Укажи дату или пробег."
-                else {
-                    error = null
-                    onSave(MaintenanceReminder(id = reminder?.id ?: 0L, carId = carId, title = title.trim(), dueDate = parsedDate, dueMileage = dueMileage, notes = notes.trim(), completed = reminder?.completed ?: false))
-                }
+                else if (dueMileage < 0 || intervalMonths < 0 || intervalKm < 0) error = "Пробег и интервалы не могут быть отрицательными."
+                else if (parsedDate == 0L && dueMileage == 0) error = "Укажи дату или пробег."
+                else if (intervalMonths == 0 && intervalKm == 0 && (intervalMonthsText.isNotBlank() || intervalKmText.isNotBlank())) error = "Проверь интервалы повторения."
+                else onSave(MaintenanceReminder(id = reminder?.id ?: 0L, carId = carId, title = title.trim(), dueDate = parsedDate, dueMileage = dueMileage, notes = notes.trim(), completed = reminder?.completed ?: false, intervalMonths = intervalMonths, intervalKm = intervalKm))
             }) { Text("Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )
 }
-
 
 @Composable private fun AutoLedgerAnalytics(
     expenses: List<Expense>,
@@ -577,8 +582,59 @@ private fun fuelConsumptionPoints(fuel: List<Expense>): List<FuelPoint> {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun CarDialog(car: Car?, onDismiss: () -> Unit, onSave: (Car) -> Unit) {
-    var brand by remember(car) { mutableStateOf(car?.brand ?: "") }; var model by remember(car) { mutableStateOf(car?.model ?: "") }; var year by remember(car) { mutableStateOf((car?.year ?: 2020).toString()) }; var plate by remember(car) { mutableStateOf(car?.plate ?: "") }; var vin by remember(car) { mutableStateOf(car?.vin ?: "") }; var fuel by remember(car) { mutableStateOf(car?.fuel ?: "Бензин") }; var mileage by remember(car) { mutableStateOf((car?.mileage ?: 0).toString()) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (car == null) "Новый автомобиль" else "Изменить автомобиль") }, text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Field("Марка", brand) { brand = it }; Field("Модель", model) { model = it }; Field("Год выпуска", year, KeyboardType.Number) { year = it }; Field("Госномер", plate) { plate = it }; Field("VIN", vin) { vin = it }; Field("Пробег, км", mileage, KeyboardType.Number) { mileage = it }; var open by remember { mutableStateOf(false) }; ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = !open }) { OutlinedTextField(fuel, {}, readOnly = true, label = { Text("Топливо") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, modifier = Modifier.menuAnchor().fillMaxWidth()); ExposedDropdownMenu(open, { open = false }) { listOf("Бензин","Дизель","Газ","Гибрид","Электро").forEach { DropdownMenuItem(text = { Text(it) }, onClick = { fuel = it; open = false }) } } } } }, confirmButton = { TextButton(onClick = { if (brand.isNotBlank() && model.isNotBlank()) onSave(Car(car?.id ?: 0, brand.trim(), model.trim(), year.toIntOrNull() ?: 2020, plate.trim(), vin.trim(), fuel, mileage.toIntOrNull() ?: 0)) }) { Text("Сохранить") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
+    var brand by remember(car) { mutableStateOf(car?.brand ?: "") }
+    var model by remember(car) { mutableStateOf(car?.model ?: "") }
+    var year by remember(car) { mutableStateOf((car?.year ?: 2020).toString()) }
+    var plate by remember(car) { mutableStateOf(car?.plate ?: "") }
+    var vin by remember(car) { mutableStateOf(car?.vin ?: "") }
+    var fuel by remember(car) { mutableStateOf(car?.fuel ?: "Бензин") }
+    var mileage by remember(car) { mutableStateOf((car?.mileage ?: 0).toString()) }
+    var purchaseDate by remember(car) { mutableStateOf(if ((car?.purchaseDate ?: 0L) > 0L) SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Date(car!!.purchaseDate)) else "") }
+    var purchasePrice by remember(car) { mutableStateOf(if ((car?.purchasePrice ?: 0.0) > 0.0) car!!.purchasePrice.toString() else "") }
+    var error by remember(car) { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (car == null) "Новый автомобиль" else "Профиль автомобиля") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Field("Марка", brand) { brand = it }
+                Field("Модель", model) { model = it }
+                Field("Год выпуска", year, KeyboardType.Number) { year = it }
+                Field("Госномер", plate) { plate = it }
+                Field("VIN", vin) { vin = it }
+                Field("Пробег, км", mileage, KeyboardType.Number) { mileage = it }
+                var open by remember { mutableStateOf(false) }
+                ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = !open }) {
+                    OutlinedTextField(fuel, {}, readOnly = true, label = { Text("Топливо") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                    ExposedDropdownMenu(open, { open = false }) {
+                        listOf("Бензин","Дизель","Газ","Гибрид","Электро").forEach { DropdownMenuItem(text = { Text(it) }, onClick = { fuel = it; open = false }) }
+                    }
+                }
+                Divider(color = Muted.copy(alpha = 0.25f))
+                Text("ИСТОРИЯ ВЛАДЕНИЯ", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Field("Дата покупки (ДД.ММ.ГГГГ)", purchaseDate) { purchaseDate = it }
+                Field("Цена покупки, ₽", purchasePrice, KeyboardType.Decimal) { purchasePrice = it }
+                error?.let { Text(it, color = Color(0xFFFF8585), fontSize = 12.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val parsedDate = if (purchaseDate.isBlank()) 0L else {
+                    val format = SimpleDateFormat("dd.MM.yyyy", Locale("ru")).apply { isLenient = false }
+                    val position = ParsePosition(0)
+                    format.parse(purchaseDate.trim(), position)?.time?.takeIf { position.index == purchaseDate.trim().length }
+                }
+                val price = purchasePrice.replace(',', '.').toDoubleOrNull() ?: 0.0
+                if (brand.isBlank() || model.isBlank()) error = "Укажи марку и модель."
+                else if (year.toIntOrNull() == null || year.toInt() !in 1886..2100) error = "Проверь год выпуска."
+                else if (mileage.toIntOrNull() == null || mileage.toInt() < 0) error = "Пробег должен быть неотрицательным числом."
+                else if (purchaseDate.isNotBlank() && parsedDate == null) error = "Проверь дату покупки."
+                else if (price < 0.0) error = "Цена покупки не может быть отрицательной."
+                else onSave(Car(car?.id ?: 0, brand.trim(), model.trim(), year.toInt(), plate.trim(), vin.trim(), fuel, mileage.toInt(), parsedDate ?: 0L, price))
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun ExpenseDialog(carId: Long, expense: Expense?, initialType: String, onDismiss: () -> Unit, onSave: (Expense) -> Unit) {
