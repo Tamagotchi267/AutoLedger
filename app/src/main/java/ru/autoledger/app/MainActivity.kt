@@ -1,5 +1,10 @@
 package ru.autoledger.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -64,6 +69,7 @@ class MainActivity : ComponentActivity() {
     var pendingBackupUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var backupMessage by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val scope = rememberCoroutineScope()
     val createBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
@@ -80,6 +86,12 @@ class MainActivity : ComponentActivity() {
         if (uri != null) pendingBackupUri = uri
     }
     LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(Unit) {
+        ReminderNotificationWorker.schedule(context)
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     LaunchedEffect(selected) { expenses = selected?.let { db.expenses(it) } ?: emptyList() }
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Surface, onSurface = Color.White)) {
         Scaffold(containerColor = Bg, bottomBar = {
