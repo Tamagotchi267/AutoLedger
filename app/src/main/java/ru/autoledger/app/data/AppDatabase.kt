@@ -3,6 +3,10 @@ package ru.autoledger.app.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.InputStream
+import java.io.OutputStream
 
 class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
@@ -37,4 +41,71 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db",
         if (e.id == 0L) writableDatabase.insert("expenses", null, v) else writableDatabase.update("expenses", v, "id=?", arrayOf(e.id.toString()))
     }
     fun deleteExpense(id: Long) { writableDatabase.delete("expenses", "id=?", arrayOf(id.toString())) }
+
+    fun exportBackup(output: OutputStream) {
+        val root = JSONObject().put("format", "AutoLedgerBackup").put("version", 1).put("createdAt", System.currentTimeMillis())
+        val carArray = JSONArray()
+        val expenseArray = JSONArray()
+        cars().forEach { car ->
+            carArray.put(JSONObject().put("id", car.id).put("brand", car.brand).put("model", car.model).put("year", car.year).put("plate", car.plate).put("vin", car.vin).put("fuel", car.fuel).put("mileage", car.mileage))
+            expenses(car.id).forEach { expense ->
+                expenseArray.put(JSONObject().put("id", expense.id).put("carId", expense.carId).put("type", expense.type).put("title", expense.title).put("amount", expense.amount).put("date", expense.date).put("mileage", expense.mileage).put("details", expense.details).put("liters", expense.liters).put("includeInCostPerKm", expense.includeInCostPerKm))
+            }
+        }
+        root.put("cars", carArray).put("expenses", expenseArray)
+        output.write(root.toString(2).toByteArray(Charsets.UTF_8))
+        output.flush()
+    }
+
+    fun importBackup(input: InputStream) {
+        val bytes = input.readBytes()
+        require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { "Размер файла должен быть от 1 байта до 20 МБ" }
+        val root = JSONObject(String(bytes, Charsets.UTF_8))
+        require(root.getString("format") == "AutoLedgerBackup") { "Это не резервная копия AutoLedger" }
+        require(root.getInt("version") == 1) { "Версия резервной копии не поддерживается" }
+        val carArray = root.getJSONArray("cars")
+        val expenseArray = root.getJSONArray("expenses")
+        val carIds = mutableSetOf<Long>()
+        val expenseIds = mutableSetOf<Long>()
+        for (i in 0 until carArray.length()) {
+            val car = carArray.getJSONObject(i)
+            require(car.getLong("id") > 0 && carIds.add(car.getLong("id"))) { "Некорректные или повторяющиеся ID автомобилей" }
+            require(car.getString("brand").isNotBlank() && car.getString("model").isNotBlank()) { "В копии найден автомобиль без марки или модели" }
+        }
+        for (i in 0 until expenseArray.length()) {
+            val expense = expenseArray.getJSONObject(i)
+            require(expense.getLong("id") > 0 && expenseIds.add(expense.getLong("id"))) { "Некорректные или повторяющиеся ID расходов" }
+            require(carIds.contains(expense.getLong("carId"))) { "Расход ссылается на отсутствующий автомобиль" }
+            require(expense.getDouble("amount") >= 0 && expense.optDouble("liters", 0.0) >= 0) { "В копии найдена некорректная сумма или объём" }
+        }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("expenses", null, null)
+            db.delete("cars", null, null)
+            for (i in 0 until carArray.length()) {
+                val car = carArray.getJSONObject(i)
+                val values = android.content.ContentValues().apply {
+                    put("id", car.getLong("id")); put("brand", car.getString("brand")); put("model", car.getString("model"))
+                    put("year", car.getInt("year")); put("plate", car.optString("plate", "")); put("vin", car.optString("vin", ""))
+                    put("fuel", car.optString("fuel", "Бензин")); put("mileage", car.optInt("mileage", 0))
+                }
+                db.insertOrThrow("cars", null, values)
+            }
+            for (i in 0 until expenseArray.length()) {
+                val expense = expenseArray.getJSONObject(i)
+                val values = android.content.ContentValues().apply {
+                    put("id", expense.getLong("id")); put("carId", expense.getLong("carId")); put("type", expense.getString("type"))
+                    put("title", expense.getString("title")); put("amount", expense.getDouble("amount")); put("date", expense.getLong("date"))
+                    put("mileage", expense.optInt("mileage", 0)); put("details", expense.optString("details", ""))
+                    put("liters", expense.optDouble("liters", 0.0)); put("includeInCostPerKm", if (expense.optBoolean("includeInCostPerKm", true)) 1 else 0)
+                }
+                db.insertOrThrow("expenses", null, values)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
 }
