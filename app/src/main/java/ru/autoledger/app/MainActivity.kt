@@ -122,7 +122,7 @@ class MainActivity : ComponentActivity() {
                             else LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) { items(expenses, key = { it.id }) { e -> ExpenseCard(e, onClick = { expenseDetail = e }, onDelete = { db.deleteExpense(e.id); refresh() }) } }
                         }
                     }
-                    else -> {
+                    2 -> {
                         if (cars.isEmpty()) EmptyState("Нет данных для анализа", "Добавь автомобиль и начни записывать расходы")
                         else {
                             val expensesByCar = cars.associate { it.id to db.expenses(it.id) }
@@ -159,7 +159,8 @@ class MainActivity : ComponentActivity() {
                         else {
                             val activeReminders = reminders.filter { !it.completed }
                             val completedReminders = reminders.filter { it.completed }
-                            val dueCount = activeReminders.count { reminderIsDue(it, cars.firstOrNull { car -> car.id == it.carId }?.mileage ?: 0) }
+                            val mileageByCar = cars.associate { car -> car.id to maxOf(car.mileage, db.expenses(car.id).maxOfOrNull { expense -> expense.mileage } ?: 0) }
+                            val dueCount = activeReminders.count { reminderIsDue(it, mileageByCar[it.carId] ?: 0) }
                             SummaryCard("Требуют внимания", dueCount.toString(), "По всем автомобилям")
                             Spacer(Modifier.height(12.dp))
                             if (reminders.isEmpty()) EmptyState("Напоминаний пока нет", "Нажми +, чтобы добавить замену масла, страховку или другое обслуживание")
@@ -169,7 +170,7 @@ class MainActivity : ComponentActivity() {
                                 if (activeReminders.isEmpty()) Text("Активных напоминаний нет", color = Muted)
                                 activeReminders.forEach { reminder ->
                                     val car = cars.firstOrNull { it.id == reminder.carId }
-                                    ReminderCard(reminder, car, reminderIsDue(reminder, car?.mileage ?: 0), onDone = { db.completeReminder(reminder.id); refresh() }, onDelete = { db.deleteReminder(reminder.id); refresh() })
+                                    ReminderCard(reminder, car, reminderIsDue(reminder, mileageByCar[reminder.carId] ?: 0), onDone = { db.completeReminder(reminder.id); refresh() }, onDelete = { db.deleteReminder(reminder.id); refresh() })
                                     Spacer(Modifier.height(8.dp))
                                 }
                                 if (completedReminders.isNotEmpty()) {
