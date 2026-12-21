@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity() {
         }
         if (showReminder) ReminderDialog(cars, selected, reminderToEdit, { showReminder = false; reminderToEdit = null }, { reminder -> db.saveReminder(reminder); if (reminder.id > 0) context.getSharedPreferences("reminder_notifications", android.content.Context.MODE_PRIVATE).edit().remove("reminder_${reminder.id}").apply(); ReminderNotificationWorker.schedule(context); showReminder = false; reminderToEdit = null; refresh() })
         if (showCar) CarDialog(editCar, { showCar = false }, { car -> db.saveCar(car); showCar = false; refresh() })
-        if (showExpense && selected != null) ExpenseDialog(selected!!, expenseToEdit, { showExpense = false; expenseToEdit = null }, { expense -> db.saveExpense(expense); showExpense = false; expenseToEdit = null; refresh() })
+        if (showExpense && (expenseToEdit != null || selected != null)) ExpenseDialog(expenseToEdit?.carId ?: selected!!, expenseToEdit, { showExpense = false; expenseToEdit = null }, { expense -> db.saveExpense(expense); showExpense = false; expenseToEdit = null; refresh() })
         categoryDetail?.let { type ->
             val itemsForCategory = cars.flatMap { db.expenses(it.id) }.filter { it.type == type }.sortedByDescending { it.date }
             CategoryExpensesDialog(type, itemsForCategory, { categoryDetail = null }, { expenseDetail = it })
