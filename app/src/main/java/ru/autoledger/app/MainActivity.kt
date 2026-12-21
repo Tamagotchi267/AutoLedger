@@ -405,181 +405,98 @@ private fun reminderIsDue(reminder: MaintenanceReminder, mileage: Int): Boolean 
     expensesByCar: Map<Long, List<Expense>>,
     onCategoryClick: (String) -> Unit
 ) {
-    var months by remember { mutableIntStateOf(6) }
-    var section by remember { mutableIntStateOf(1) }
+    var periodMonths by remember { mutableIntStateOf(1) }
     val monthStart = Calendar.getInstance().apply {
         set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }
-    val startCalendar = (monthStart.clone() as Calendar).apply { add(Calendar.MONTH, -(months - 1)) }
-    val periodStart = startCalendar.timeInMillis
+    val periodStart = (monthStart.clone() as Calendar).apply { add(Calendar.MONTH, -(periodMonths - 1)) }.timeInMillis
     val periodEnd = (monthStart.clone() as Calendar).apply { add(Calendar.MONTH, 1) }.timeInMillis
-    val previousStart = (startCalendar.clone() as Calendar).apply { add(Calendar.MONTH, -months) }.timeInMillis
+    val previousStart = (monthStart.clone() as Calendar).apply { add(Calendar.MONTH, -(periodMonths * 2 - 1)) }.timeInMillis
     val current = expenses.filter { it.date >= periodStart && it.date < periodEnd }
     val previous = expenses.filter { it.date >= previousStart && it.date < periodStart }
-    val total = current.sumOf { it.amount }
+    val currentTotal = current.sumOf { it.amount }
     val previousTotal = previous.sumOf { it.amount }
-    val delta = total - previousTotal
-    val deltaPct = if (previousTotal > 0) delta / previousTotal * 100.0 else null
-    val categories = current.groupBy { it.type }.mapValues { it.value.sumOf { e -> e.amount } }.toList().sortedByDescending { it.second }
-    val palette = listOf(Color(0xFF28A8D8), Color(0xFFE7A15C), Color(0xFFCC79B8), Color(0xFF8FCB78), Color(0xFFE8D96B), Color(0xFF8B9BEA))
-    val buckets = (months - 1 downTo 0).map { offset ->
+    val delta = currentTotal - previousTotal
+    val categories = current.groupBy { it.type }.mapValues { it.value.sumOf { item -> item.amount } }.toList().sortedByDescending { it.second }
+    val maxCategory = (categories.maxOfOrNull { it.second } ?: 0.0).coerceAtLeast(1.0)
+    val palette = listOf(Accent, Color(0xFF5DADE2), Color(0xFFE6A15C), Color(0xFFB77ACB), Color(0xFF91BD70), Color(0xFFE0CF62))
+    val distance = cars.sumOf { car -> reliableDistance(car, expensesByCar[car.id].orEmpty())?.coerceAtLeast(0) ?: 0 }
+    val included = current.filter { it.includeInCostPerKm }
+    val costPerKm = if (distance > 0) included.sumOf { it.amount } / distance else null
+    val monthlyBuckets = (periodMonths - 1 downTo 0).map { offset ->
         val from = (monthStart.clone() as Calendar).apply { add(Calendar.MONTH, -offset) }
         val to = (from.clone() as Calendar).apply { add(Calendar.MONTH, 1) }
-        val prevFrom = (from.clone() as Calendar).apply { add(Calendar.MONTH, -months) }
-        val prevTo = (to.clone() as Calendar).apply { add(Calendar.MONTH, -months) }
-        MonthBar(
+        val prevFrom = (from.clone() as Calendar).apply { add(Calendar.MONTH, -periodMonths) }
+        val prevTo = (to.clone() as Calendar).apply { add(Calendar.MONTH, -periodMonths) }
+        Triple(
             SimpleDateFormat("LLL", Locale("ru")).format(from.time).replaceFirstChar { it.uppercase() },
             expenses.filter { it.date >= from.timeInMillis && it.date < to.timeInMillis }.sumOf { it.amount },
             expenses.filter { it.date >= prevFrom.timeInMillis && it.date < prevTo.timeInMillis }.sumOf { it.amount }
         )
     }
-    val maxBar = (buckets.maxOfOrNull { maxOf(it.value, it.previous) } ?: 0.0).coerceAtLeast(1.0)
-    val distance = cars.sumOf { car -> reliableDistance(car, expensesByCar[car.id].orEmpty())?.coerceAtLeast(0) ?: 0 }
-    val included = current.filter { it.includeInCostPerKm }
-    val costKm = if (distance > 0) included.sumOf { it.amount } / distance else null
-    val fuel = current.filter { it.type == "Заправка" }
+    val maxMonthly = (monthlyBuckets.maxOfOrNull { maxOf(it.second, it.third) } ?: 0.0).coerceAtLeast(1.0)
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth().background(Color(0xFF202A43), RoundedCornerShape(22.dp)).padding(4.dp)) {
-            listOf("Категории", "По месяцам").forEachIndexed { index, label ->
-                val active = section == index
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (active) Color(0xFF111B30) else Color.Transparent).clickable { section = index }.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
-                    Text(label, color = if (active) Color.White else Color(0xFFB7C2D8), fontSize = 13.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(1, 3, 6, 12).forEach { value ->
-                val active = months == value
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(13.dp)).background(if (active) Color(0xFFF4F0A0) else Color(0xFF202A43)).clickable { months = value }.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
-                    Text(if (value == 12) "1 ГОД" else value.toString() + " МЕС", color = if (active) Color(0xFF12182A) else Color(0xFFCAD3E4), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
+                FilterChip(selected = periodMonths == value, onClick = { periodMonths = value }, label = { Text(if (value == 12) "Год" else value.toString() + " мес.") })
             }
         }
-        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202A43)), shape = RoundedCornerShape(26.dp)) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text(if (months == 1) "Расходы за месяц" else "Расходы за " + months + " мес.", color = Color(0xFFCAD3E4), fontSize = 13.sp)
-                Text(money(total), color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (delta <= 0) Icons.Default.TrendingDown else Icons.Default.TrendingUp, null, tint = if (delta <= 0) Color(0xFF77D6A4) else Color(0xFFFF9A83), modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        if (previousTotal <= 0) "Нет данных для сравнения" else
-                            "На " + money(kotlin.math.abs(delta)) + (if (delta <= 0) " меньше" else " больше") + " предыдущего периода" +
-                                (deltaPct?.let { " (" + String.format(Locale("ru"), "%.1f", kotlin.math.abs(it)) + "%)" } ?: ""),
-                        color = if (previousTotal <= 0) Color(0xFFB7C2D8) else if (delta <= 0) Color(0xFF77D6A4) else Color(0xFFFF9A83),
-                        fontSize = 11.sp
-                    )
+        SummaryCard(
+            if (periodMonths == 1) "Расходы за текущий месяц" else if (periodMonths == 12) "Расходы за последние 12 месяцев" else "Расходы за " + periodMonths + " мес.",
+            money(currentTotal),
+            "В среднем " + money(currentTotal / periodMonths) + " в месяц"
+        )
+        SummaryCard(
+            "Сравнение с предыдущим периодом",
+            if (previousTotal > 0) (if (delta > 0) "+" else "−") + money(kotlin.math.abs(delta)) else "Нет данных",
+            if (previousTotal > 0) String.format(Locale("ru"), "%+.1f%% • предыдущий период: ", delta / previousTotal * 100.0) + money(previousTotal) else "Для сравнения нужны расходы за предыдущий период"
+        )
+        Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Динамика расходов по месяцам", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("■ Текущий", color = Accent, fontSize = 11.sp)
+                    Text("■ Предыдущий", color = Color(0xFFE6A15C), fontSize = 11.sp)
                 }
-                Divider(color = Color(0xFF3A4661), modifier = Modifier.padding(vertical = 7.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text("В среднем за месяц", color = Color(0xFF9EABC4), fontSize = 11.sp)
-                        Text(money(total / months), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("Предыдущий период", color = Color(0xFF9EABC4), fontSize = 11.sp)
-                        Text(money(previousTotal), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-        if (section == 1) {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202A43)), shape = RoundedCornerShape(24.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("Динамика расходов", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Сравнение с предыдущим равным периодом", color = Color(0xFF9EABC4), fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(8.dp).background(Color(0xFF27A7D8), RoundedCornerShape(4.dp))); Text(" Текущий", color = Color(0xFFB7C2D8), fontSize = 10.sp) }
-                        Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(8.dp).background(Color(0xFFE7A15C), RoundedCornerShape(4.dp))); Text(" Предыдущий", color = Color(0xFFB7C2D8), fontSize = 10.sp) }
-                    }
-                    Canvas(Modifier.fillMaxWidth().height(160.dp).padding(top = 8.dp)) {
-                        val left = 4.dp.toPx()
-                        val right = size.width - 4.dp.toPx()
-                        val top = 8.dp.toPx()
-                        val bottom = size.height - 8.dp.toPx()
-                        val slot = (right - left) / buckets.size
-                        for (line in 0..3) {
-                            val y = top + (bottom - top) * line / 3f
-                            drawLine(Color(0xFF3B4864), Offset(left, y), Offset(right, y), 1.dp.toPx())
+                monthlyBuckets.forEach { bucket ->
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(bucket.first, color = Muted, fontSize = 11.sp)
+                            Text(money(bucket.second), color = Color.White, fontSize = 11.sp)
                         }
-                        buckets.forEachIndexed { i, item ->
-                            val center = left + slot * (i + 0.5f)
-                            val bw = (slot * 0.27f).coerceAtLeast(3.dp.toPx())
-                            val h1 = (item.value / maxBar).toFloat() * (bottom - top)
-                            val h2 = (item.previous / maxBar).toFloat() * (bottom - top)
-                            drawRoundRect(Color(0xFFE7A15C), Offset(center - bw - 2.dp.toPx(), bottom - h2), androidx.compose.ui.geometry.Size(bw, h2), androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
-                            drawRoundRect(Color(0xFF27A7D8), Offset(center + 2.dp.toPx(), bottom - h1), androidx.compose.ui.geometry.Size(bw, h1), androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        buckets.forEach { item -> Text(item.label, color = Color(0xFF9EABC4), fontSize = if (months > 6) 9.sp else 10.sp, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1) }
-                    }
-                }
-            }
-        } else {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202A43)), shape = RoundedCornerShape(24.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Структура расходов", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    if (categories.isEmpty()) Text("За выбранный период расходов пока нет.", color = Color(0xFF9EABC4), fontSize = 12.sp)
-                    else {
-                        val categoryTotal = categories.sumOf { it.second }.coerceAtLeast(1.0)
-                        categories.forEachIndexed { index, item ->
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(item.first, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                    Text(money(item.second), color = Color(0xFFDCE4F3), fontSize = 12.sp)
-                                }
-                                Box(Modifier.fillMaxWidth().height(7.dp).background(Color(0xFF35415C), RoundedCornerShape(8.dp))) {
-                                    Box(Modifier.fillMaxWidth((item.second / categoryTotal).toFloat().coerceIn(0f, 1f)).fillMaxHeight().background(palette[index % palette.size], RoundedCornerShape(8.dp)))
-                                }
-                                Text(String.format(Locale("ru"), "%.1f", item.second / categoryTotal * 100.0) + "% от расходов • " + current.count { it.type == item.first } + " операций", color = Color(0xFF9EABC4), fontSize = 10.sp)
-                            }
-                        }
+                        LinearProgressIndicator(progress = (bucket.second / maxMonthly).toFloat().coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth(), color = Accent, trackColor = Color(0xFF343B46))
+                        LinearProgressIndicator(progress = (bucket.third / maxMonthly).toFloat().coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth(), color = Color(0xFFE6A15C), trackColor = Color(0xFF343B46))
                     }
                 }
             }
         }
-        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202A43)), shape = RoundedCornerShape(24.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Стоимость владения", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(Modifier.weight(1f)) {
-                        Text("На 1 км пробега", color = Color(0xFF9EABC4), fontSize = 11.sp)
-                        Text(costKm?.let { money(it) } ?: "Недостаточно данных", color = Color(0xFFF4F0A0), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                        Text("Заправки за период", color = Color(0xFF9EABC4), fontSize = 11.sp)
-                        Text(money(fuel.sumOf { it.amount }), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-                Text("Учитываются отмеченные расходы. Общий подтверждённый пробег: " + if (distance > 0) String.format(Locale("ru"), "%,d км", distance) else "нет данных", color = Color(0xFF9EABC4), fontSize = 10.sp)
-            }
-        }
-        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202A43)), shape = RoundedCornerShape(24.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("По категориям", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                if (categories.isEmpty()) Text("Нет операций за выбранный период", color = Color(0xFF9EABC4), fontSize = 12.sp)
+        Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Расходы по категориям", color = Color.White, fontWeight = FontWeight.SemiBold)
+                if (categories.isEmpty()) Text("За выбранный период расходов нет.", color = Muted, fontSize = 12.sp)
                 categories.forEachIndexed { index, item ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onCategoryClick(item.first) }.padding(vertical = 8.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(34.dp).background(Color(0xFF2D3A59), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.DirectionsCar, null, tint = palette[index % palette.size], modifier = Modifier.size(18.dp))
+                    Column(Modifier.fillMaxWidth().clickable { onCategoryClick(item.first) }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(item.first, color = Color.White, fontSize = 13.sp)
+                            Text(money(item.second), color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                            Text(item.first, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Text(current.count { it.type == item.first }.toString() + " операций", color = Color(0xFF9EABC4), fontSize = 10.sp)
-                        }
-                        Text(money(item.second), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Icon(Icons.Default.ChevronRight, null, tint = Color(0xFF8190AD))
+                        LinearProgressIndicator(progress = (item.second / maxCategory).toFloat().coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth(), color = palette[index % palette.size], trackColor = Color(0xFF343B46))
+                        Text(String.format(Locale("ru"), "%.1f%% • %d операций", item.second / currentTotal.coerceAtLeast(1.0) * 100.0, current.count { it.type == item.first }), color = Muted, fontSize = 10.sp)
                     }
                 }
             }
         }
-        Text("Сравнение выполняется с предыдущим периодом такой же длительности. Статистика учитывает все автомобили.", color = Color(0xFF8491AA), fontSize = 10.sp, modifier = Modifier.padding(bottom = 12.dp))
+        SummaryCard("Средняя стоимость владения на 1 км", costPerKm?.let { money(it) } ?: "Недостаточно данных", "По отмеченным расходам; подтверждённый пробег: " + distance + " км")
+        val fuel = current.filter { it.type == "Заправка" }
+        SummaryCard("Топливо за период", money(fuel.sumOf { it.amount }), fuel.size.toString() + " заправок • " + String.format(Locale("ru"), "%.1f", fuel.sumOf { it.liters }) + " л")
+        cars.forEach { car ->
+            FuelAnalyticsCard(car, expensesByCar[car.id].orEmpty())
+            Spacer(Modifier.height(2.dp))
+        }
+        Text("Сравнение проводится с предыдущим календарным периодом той же длительности. Статистика учитывает все автомобили.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(vertical = 8.dp))
     }
 }
-
-private data class MonthBar(val label: String, val value: Double, val previous: Double)
 
 private data class FuelPoint(val date: Long, val consumption: Double)
 
