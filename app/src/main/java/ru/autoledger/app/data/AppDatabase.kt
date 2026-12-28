@@ -103,7 +103,7 @@ class AppDatabase(context: Context) : SQLiteOpenHelper(context, "autoledger.db",
 
     fun importBackup(input: InputStream) {
         val bytes = input.readBytes()
-        require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { "Размер файла должен быть от 1 байта до 20 МБ" }
+        require(bytes.isNotEmpty() && bytes.size <= 25 * 1024 * 1024) { "Размер файла должен быть от 1 байта до 25 МБ" }
         val root = JSONObject(String(bytes, Charsets.UTF_8))
         require(root.getString("format") == "AutoLedgerBackup") { "Это не резервная копия AutoLedger" }
         val backupVersion = root.getInt("version")
